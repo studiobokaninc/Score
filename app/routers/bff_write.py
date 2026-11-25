@@ -1801,11 +1801,24 @@ async def post_qc_approve_bff(request: Request, actor_id: str = Depends(get_acto
     # cmd_106 (2026-07-16): 9値体系では ap/client_ap/deliver の3値すべてが completed
     # (task_status.py STATUS_CATEGORY 参照)。本ハンドラは ap への遷移のみ担当し、
     # client_ap/deliver への遷移は本ハンドラの責務外 (別トリガーで行う設計)。
-    if task_id and hasattr(client, "patch_task"):
-        try:
-            client.patch_task(int(task_id), {"status": "ap"}, actor_user_id=actor_id)
-        except Exception:
-            pass
+    # cmd_382 (2026-11-25・殿御命「直してOK」): 従来は patch_task の失敗を except: pass で
+    # 握りつぶし、Calendar へ ap が書けていないのに ok:true・承認通知を返していた
+    # (gunshi_qc_381 指摘)。書込が成功しなければ HTTP エラーで失敗を返し、以降の
+    # 承認通知(スレッド投稿・Push・SSE)は一切飛ばす。成功時の挙動は従来どおり。
+    # ★task_id 未指定時に shot 内の最初の qc タスクを自動選択する上の挙動は殿が
+    # 未決ゆえ変えていない(自動選択しても解けなかった場合のみ失敗扱いにする)。
+    if not task_id:
+        raise HTTPException(status_code=400, detail="承認の対象タスク(task_id)が特定できないため承認できませんでした。タスクを指定して再度お試しください")
+    if not hasattr(client, "patch_task"):
+        raise HTTPException(status_code=501, detail="Calendar クライアントがタスク更新に未対応のため承認を書き込めませんでした")
+    try:
+        _ap_result = client.patch_task(int(task_id), {"status": "ap"}, actor_user_id=actor_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail=f"task_id が不正です: {str(task_id)[:40]}")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Calendar への承認(ap)の書き込みに失敗しました。承認は反映されていません: {str(e)[:120]}")
+    if isinstance(_ap_result, dict) and _ap_result.get("ok") is False:
+        raise HTTPException(status_code=502, detail=f"Calendar への承認(ap)の書き込みに失敗しました。承認は反映されていません: {str(_ap_result.get('reason') or _ap_result.get('error') or '')[:120]}")
 
     # SHOT thread (cmd_159②(2026-07-31・殿御命): 個人宛てを廃し当該タスクの正本スレッドへ)
     thread_notified = False
