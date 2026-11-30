@@ -44,7 +44,8 @@
       {% if isolated_task and task_id %}
         {# 殿御命 2026-06-04: nibu 実装 task.thread_id があれば優先・無ければ案内表示 #}
         {% set _thread_key = task_thread_id if task_thread_id else ('task' ~ task_id) %}
-        {% set _thread_label = _shot_code ~ ' ' ~ task_name ~ ' task thread' %}
+        {# cmd_391: 開いた先の表題(task_threads台帳)と同じ文字。pages_shot.py の task_thread_label #}
+        {% set _thread_label = task_thread_label if task_thread_label else (_shot_code ~ ' ' ~ task_name ~ ' task thread') %}
         {% set _thread_desc = 'この task の thread (assignee + Lead/Director/PM 自動含)' %}
         {# cmd_325a: 他taskと共用のthreadなら明示(共用threadには他taskの会話も載る) #}
         {% if task_thread_shared_with %}

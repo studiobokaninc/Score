@@ -907,7 +907,11 @@ async function openRealThread(threadId) {
           </div>`;
       }).join('') || '<p class="text-center text-slate-400 text-xs">(まだメッセージなし)</p>';
     } else {
-      area.innerHTML = '<div class="text-center text-rose-500 text-xs py-8">メッセージ取得失敗 HTTP ' + resp.status + '</div>';
+      // cmd_391: status だけでなく Score が返す detail(原因の理由)も表示する
+      let _why = '';
+      try { const _j = await resp.json(); if (_j && typeof _j.detail === 'string') _why = _j.detail; } catch (_e) {}
+      if (_mySeq !== _openRealThreadSeq) return;
+      area.innerHTML = '<div class="text-center text-rose-500 text-xs py-8">メッセージ取得失敗 HTTP ' + resp.status + (_why ? ': ' + _escapeHtml(_why) : '') + '</div>';
     }
   } catch (e) {
     if (_mySeq !== _openRealThreadSeq) return;

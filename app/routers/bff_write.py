@@ -1973,10 +1973,15 @@ def get_dm_thread_messages_bff(thread_id: int, actor_id: str = Depends(get_actor
     client = get_calendar_client()
     if not hasattr(client, "get_dm_thread_messages"):
         return JSONResponse(content=[])
+    # cmd_391 (2026-11-30): 失敗を『一律 500』に潰さず、Calendar の status・不通・時切れ・JSON 不正を
+    # 原因別の status と理由(detail)に分類し、ログへ原因を残す(画面は detail を表示する)。
+    from app.helpers.calendar_errors import CalendarBadPayload, raise_calendar_http_error
     try:
         messages = client.get_dm_thread_messages(thread_id, actor_user_id=actor_id) or []
+        if not isinstance(messages, list):
+            raise CalendarBadPayload(type(messages).__name__)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"messages 取得失敗: {str(e)[:150]}")
+        raise_calendar_http_error(e, op="dm_messages", thread_id=thread_id, actor_id=actor_id)
     return JSONResponse(content=messages, headers={"X-Actor-User-Id": actor_id})
 
 
@@ -2087,10 +2092,12 @@ def get_dm_threads_meta(actor_id: str = Depends(get_actor_id)):
     threads = []
     # cmd_326e: 右ドロワーにも『複数のタスクで共用』注記を出すため、共用task一覧を添える(取得失敗は空)
     try:
-        from app.helpers.task_threads import get_all_thread_sharing
+        from app.helpers.task_threads import get_all_thread_sharing, get_all_task_threads
         _sharing = get_all_thread_sharing()
+        _titles = get_all_task_threads()  # cmd_391: ドロワーの見出し用(台帳の表題・無ければ空)
     except Exception:
         _sharing = {}
+        _titles = {}
     if hasattr(client, "get_my_dm_threads"):
         try:
             raw = client.get_my_dm_threads(actor_user_id=actor_id) or []
@@ -2101,6 +2108,7 @@ def get_dm_threads_meta(actor_id: str = Depends(get_actor_id)):
                         "thread_id": _tid,
                         "updated_at": t.get("updated_at") or "",
                         "shared_task_ids": _sharing.get(str(_tid)) or [],
+                        "title": _titles.get(str(_tid)) or "",
                     })
         except Exception:
             pass

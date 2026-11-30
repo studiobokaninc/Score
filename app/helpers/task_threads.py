@@ -35,6 +35,75 @@ def build_thread_title(proj_name, seq_code, shot_code, task_type, task_id=None) 
     return "-".join(str(p) for p in parts) + "-Thread"
 
 
+def build_task_thread_label(shot_code, task_name) -> str:
+    """cmd_391 (2026-11-30・殿御下命): タスク画面の『💬 …task thread』ボタンの文字
+    (shot_detail.html の _thread_label)と、開いた先のスレッド表題を同じ文字にそろえる
+    ための唯一の組み立て。『{ショット略称} {タスク名} task thread』。
+    ★要素が欠けた(空・空白のみ)場合は単に詰めて省く(捏造値で埋めない・build_thread_title
+    と同じ方針)。『(他N件のtaskと共用)』の注記は含めぬ(共用threadの表題は1つで、
+    注記は画面の釦だけに付く)。"""
+    parts = [str(p).strip() for p in (shot_code, task_name) if p is not None and str(p).strip()]
+    return " ".join(parts + ["task thread"])
+
+
+_AUTO_TITLE_SUFFIXES = ("-Thread", " task thread")
+
+
+def is_auto_generated_title(title) -> bool:
+    """cmd_391: 表題が『Score が自動で付けた形(または空)』か。自己修復(refresh_task_thread_title)が
+    上書きしてよいのはこの形だけで、人が付けた表題は決して上書きしない。
+    自動の形 = 空/空白のみ・build_thread_title の旧形式(『…-Thread』『task123-Thread』『Thread』)・
+    build_task_thread_label の新形式(『… task thread』)。"""
+    if title is None:
+        return True
+    t = str(title).strip()
+    if not t or t == "Thread":
+        return True
+    return t.endswith(_AUTO_TITLE_SUFFIXES)
+
+
+def refresh_task_thread_title(task_id, new_title) -> bool:
+    """cmd_391 案2(自己修復): このtaskの台帳(task_threads)の行の表題が『空』または『自動生成の形』
+    のとき、new_title へ更新する。task ページを開く度に呼ばれる想定(冪等)。
+    ・人が付けた表題(自動の形でも空でもない)は上書きしない。
+    ・衝突の門番: このthread_idを別taskの行も使っている(共用thread)なら、表題は1つで
+      どのtaskの名も代表せぬため更新せず見送る(_set_task_thread と同じ門番)。
+    ・行が無い/DB失敗は何もしない(fail-soft・ページ表示を巻き込まぬ)。
+    更新したら True。"""
+    if task_id is None or not new_title or not str(new_title).strip():
+        return False
+    try:
+        db = SessionLocal()
+        try:
+            row = db.query(TaskThread).filter(TaskThread.task_id == str(task_id)).first()
+            if row is None:
+                return False
+            if row.title == new_title:
+                return False
+            if not is_auto_generated_title(row.title):
+                return False
+            dup = db.query(TaskThread).filter(
+                TaskThread.thread_id == str(row.thread_id),
+                TaskThread.task_id != str(task_id),
+            ).first()
+            if dup:
+                print(
+                    f"[task_threads] refresh_task_thread_title skip: thread_id={row.thread_id} "
+                    f"shared with task_id={dup.task_id} (task_id={task_id} title not updated)",
+                    file=sys.stderr,
+                )
+                return False
+            row.title = new_title
+            row.updated_at = datetime.utcnow()
+            db.commit()
+            return True
+        finally:
+            db.close()
+    except Exception as e:
+        print(f"[task_threads] refresh_task_thread_title skip: {e}", file=sys.stderr)
+        return False
+
+
 def get_task_thread_id(task_id) -> str | None:
     """このtaskに既存のthreadがあればthread_idを返す。無ければ(または取得失敗時)None。"""
     if task_id is None:

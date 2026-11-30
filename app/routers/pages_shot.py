@@ -401,7 +401,22 @@ def get_task_detail(
     # cmd_151 (2026-07-30・殿御命): タスク画面→retake確認への導線。retake が無いアセットには
     # ボタンを出さないため、事前に (shot_id, task_id) に紐づく retake の asset_id 集合を解決。
     from app.helpers.retake_lookup import get_task_retake_asset_ids
-    from app.helpers.task_threads import get_task_thread_id, get_or_create_task_thread, build_thread_title
+    from app.helpers.task_threads import (
+        get_task_thread_id, get_or_create_task_thread, build_task_thread_label,
+        refresh_task_thread_title,
+    )
+    # cmd_391 (2026-11-30・殿御下命): 押す釦の文字(shot_detail.html)と開いた先のスレッド表題を
+    # 同じ文字にそろえる。ショット略称はテンプレートの _shot_code と同じ規則で組む。
+    try:
+        if shot and getattr(shot, "shot_code", None):
+            _label_shot_code = shot.shot_code
+        elif isinstance(found_shot_id, int):
+            _label_shot_code = "SHOT_%03d" % found_shot_id
+        else:
+            _label_shot_code = ""
+        task_thread_label = build_task_thread_label(_label_shot_code, task_name)
+    except Exception:
+        task_thread_label = None
     try:
         retake_asset_ids = get_task_retake_asset_ids(found_shot_id, task_id)
     except Exception:
@@ -419,13 +434,20 @@ def get_task_detail(
         try:
             from app.routers.bff_write import _resolve_notify_participants
             _participants, _ = _resolve_notify_participants(client, actor_id, pid=project_id, task_id=task_id)
-            title_proj = project_name if (project_id and project_name and project_name != "-") else ""
+            # cmd_391: 表題は押した釦の文字(task_thread_label)と同じ『{ショット} {タスク名} task thread』
             task_thread_id = get_or_create_task_thread(
                 client, actor_id, task_id, _participants,
-                title=build_thread_title(title_proj, seq_code or "", found_shotID or "", found_task.type or "", task_id),
+                title=task_thread_label,
             )
         except Exception:
             task_thread_id = None
+    # cmd_391 案2(自己修復): 台帳の表題が空/自動生成の旧形式の既存行を、押した釦の文字へそろえる。
+    # 人が付けた表題・共用threadは触らぬ(refresh_task_thread_title 参照)。fail-soft。
+    if task_thread_id is not None and task_thread_label:
+        try:
+            refresh_task_thread_title(task_id, task_thread_label)
+        except Exception:
+            pass
 
     # cmd_325a (2026-10-15): このtaskのthreadを他taskと共用していれば、その task_id 一覧を
     # 渡して💬釦に明示する(共用threadには他taskの会話も載るため)。
@@ -466,6 +488,7 @@ def get_task_detail(
             # 正本とする(旧: 外部Calendarのtask.thread_idパススルー・実際は常に未設定だった)。
             # cmd_157② (2026-07-31): 上で未作成なら先んじて作成済のIDをそのまま使う。
             "task_thread_id": task_thread_id,
+            "task_thread_label": task_thread_label,
             "demo_mode": os.getenv("CALENDAR_MOCK", "0") == "1",
         },
     )

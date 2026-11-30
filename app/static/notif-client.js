@@ -273,6 +273,7 @@
     document.getElementById('score-drawer-messages').innerHTML = '<p style="text-align:center;color:#94a3b8;font-size:12px;margin-top:24px;">📥 読込中...</p>';
     document.getElementById('score-drawer-fullview').href = '/messages?thread=' + threadId;
     window._drawerCurrentThread = threadId;
+    window._drawerThreadTitle = '';
     { const _dd = document.getElementById('score-drawer-mention-dropdown'); if (_dd) _dd.style.display = 'none'; }
     const sb = document.getElementById('score-drawer-shared-banner');
     sb.textContent = ''; sb.style.display = 'none';
@@ -284,6 +285,8 @@
       if (metaResp.ok) {
         const metaData = await metaResp.json();
         const t = (metaData.threads || []).find(x => String(x.thread_id) === String(threadId));
+        // cmd_391: 表題が台帳にあれば『thread 番号』ではなくその表題をドロワーの見出しにする
+        window._drawerThreadTitle = (t && t.title) ? String(t.title) : '';
         if (t) {
           // cmd_326e: 共用thread(複数taskが同じthreadを使う)なら注記。共用でなければ隠す。
           const sh = t.shared_task_ids || [];
@@ -300,7 +303,7 @@
         const myCuid = parseInt(document.body.dataset.myCuid || '0', 10);
         const senders = new Set();
         messages.forEach(m => { if (m.sender_id != null) senders.add(parseInt(m.sender_id, 10)); });
-        document.getElementById('score-drawer-title').textContent = 'thread ' + threadId;
+        document.getElementById('score-drawer-title').textContent = window._drawerThreadTitle || ('thread ' + threadId);
         document.getElementById('score-drawer-meta').textContent = `${messages.length} 件 · 参加 ${senders.size} 名`;
         const area = document.getElementById('score-drawer-messages');
         area.innerHTML = messages.map(m => {
@@ -320,7 +323,10 @@
         fetch('/api/bff/dm/threads/' + threadId + '/read', { method: 'POST', credentials: 'include' }).catch(() => {});
         try { window.dispatchEvent(new CustomEvent('score:dm-read-updated')); } catch(e) {}
       } else {
-        document.getElementById('score-drawer-messages').innerHTML = '<p style="text-align:center;color:#dc2626;">取得失敗 HTTP ' + resp.status + '</p>';
+        // cmd_391: status だけでなく Score が返す detail(原因の理由)も表示する
+        let _why = '';
+        try { const _j = await resp.json(); if (_j && typeof _j.detail === 'string') _why = _j.detail; } catch (_e) {}
+        document.getElementById('score-drawer-messages').innerHTML = '<p style="text-align:center;color:#dc2626;">取得失敗 HTTP ' + resp.status + (_why ? ': ' + _esc(_why) : '') + '</p>';
       }
     } catch (e) {
       document.getElementById('score-drawer-messages').innerHTML = '<p style="text-align:center;color:#dc2626;">例外: ' + _esc(e.message) + '</p>';

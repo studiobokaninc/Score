@@ -107,7 +107,10 @@ class CalendarClient:
             try:
                 token = self._get_admin_token()
                 h = {"Authorization": f"Bearer {token}"}
-            except Exception:
+            except Exception as _e:
+                # cmd_391: 黙って m2m に落とすと Calendar が 401/403 を返して原因が見えなくなる。
+                # 種別のみ stderr へ(トークン・資格は出さぬ・60秒に1回まで)。
+                self._log_admin_fallback(_e)
                 h = {"Authorization": f"Bearer {self.m2m_token}"}
         if actor_user_id is not None:
             calendar_uid = _to_calendar_uid(actor_user_id)
@@ -132,6 +135,20 @@ class CalendarClient:
         if is_service_call():
             h["X-Score-Action-Source"] = _quote("システム操作")
         return h
+
+    def _log_admin_fallback(self, exc: BaseException) -> None:
+        import sys
+        import time
+        now = time.monotonic()
+        if now - getattr(self, "_fallback_logged_at", -1e9) < 60:
+            return
+        self._fallback_logged_at = now
+        print(
+            f"[calendar_client] admin token unavailable ({type(exc).__name__}); "
+            "falling back to m2m token (Calendar may answer 401/403)",
+            file=sys.stderr,
+            flush=True,
+        )
 
     def _request_with_retry(self, method: str, url: str, **kwargs) -> httpx.Response:
         """401 時にトークン再取得して1回リトライ。"""
@@ -559,7 +576,10 @@ class CalendarClient:
     def get_dm_thread_messages(self, thread_id: int, actor_user_id: str | None = None) -> list:
         """殿御命 2026-06-05 (nibu Phase 2 EP): GET /api/dm/threads/{id}/messages
         Returns: [{id, thread_id, sender_id, body, created_at, ...}] (created_at 昇順)"""
-        resp = httpx.get(
+        # cmd_391: 401(管理者トークン失効)は1回だけトークンを取り直して再試行する(_request_with_retry)。
+        # 従来は未使用の死んだ関数で、失効すると次の5:00 JSTまで全スレッドが失敗し続けた。
+        resp = self._request_with_retry(
+            "GET",
             f"{self.base_url}/api/dm/threads/{thread_id}/messages",
             headers=self._headers(actor_user_id),
             timeout=10.0,
