@@ -587,6 +587,32 @@ class CalendarClient:
         resp.raise_for_status()
         return resp.json() or []
 
+    def post_dm_thread_participant(self, thread_id: int, user_id: int, actor_user_id: str | None = None) -> dict:
+        """cmd_393: POST /api/admin/score/dm/threads/{thread_id}/participants body {user_id}
+        既存スレッドへ参加者を足す(admin 権限・冪等: 既に参加者なら added=false)。
+        thread_id < 10000000 の 1 対 1 符号化スレッドは Calendar が 400 を返す(呼出側で除外)。
+        管理者サービス資格で呼ぶ。401 は _request_with_retry が 1 回だけトークンを取り直す。"""
+        resp = self._request_with_retry(
+            "POST",
+            f"{self.base_url}/api/admin/score/dm/threads/{thread_id}/participants",
+            json={"user_id": int(user_id)},
+            headers={**self._headers(actor_user_id), "Content-Type": "application/json"},
+            timeout=10.0,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def get_dm_thread_participants(self, thread_id: int, actor_user_id: str | None = None) -> list:
+        """cmd_393: GET /api/admin/score/dm/threads/{thread_id}/participants — 参加者一覧(admin 権限)。"""
+        resp = self._request_with_retry(
+            "GET",
+            f"{self.base_url}/api/admin/score/dm/threads/{thread_id}/participants",
+            headers=self._headers(actor_user_id),
+            timeout=10.0,
+        )
+        resp.raise_for_status()
+        return resp.json() or []
+
     def post_dm_thread_read(self, thread_id: int, actor_user_id: str | None = None) -> dict:
         """殿御命 2026-06-05 (nibu Phase 2 EP): POST /api/dm/threads/{id}/read
         Returns: {thread_id, read_count} (冪等)"""

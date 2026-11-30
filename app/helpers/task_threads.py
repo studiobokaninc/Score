@@ -287,7 +287,11 @@ def _set_task_thread(task_id, thread_id, title=None) -> None:
         print(f"[task_threads] _set_task_thread skip: {e}", file=sys.stderr)
 
 
-def get_or_create_task_thread(client, actor_id, task_id, participant_ids, title=None) -> str | None:
+class _SkipEnsure(Exception):
+    pass
+
+
+def get_or_create_task_thread(client, actor_id, task_id, participant_ids, title=None, ensure_assignee=True, known_task=None) -> str | None:
     """このtaskの正本スレッドを返す。既存なければ外部Calendar APIへpost_dm_threadで新規作成し、
     Score側のtask_threadsに記録する。task_id が None (task非紐付の一般DM等) の場合、または
     Score側DBの読み書きに失敗した場合は、毎回 post_dm_thread する旧動作にfallbackする
@@ -302,6 +306,22 @@ def get_or_create_task_thread(client, actor_id, task_id, participant_ids, title=
             return int(existing)
         except (TypeError, ValueError):
             return existing
+    # cmd_393: Calendar は担当者を自動で参加者に入れず、既存スレッドの参加者差分も反映せぬ。
+    # ゆえに作成時に担当者を必ず含める(呼出元が漏らしていても、ここで補う)。取れぬ時は黙って捨てずログへ。
+    # ensure_assignee=False は、呼出元が _resolve_notify_participants(担当を既に解決済み)の結果を渡す時(get_task 二重呼出を避ける)。
+    try:
+        if not ensure_assignee:
+            raise _SkipEnsure()
+        from app.helpers.thread_participants import extract_assignee_ids
+        # known_task: 呼出元が既に get_task した結果(二重呼出を避ける)。
+        _tr = known_task if isinstance(known_task, dict) else (client.get_task(int(task_id), actor_user_id=actor_id) if hasattr(client, "get_task") else {})
+        _missing = extract_assignee_ids(_tr) - {int(p) for p in participant_ids}
+        if _missing:
+            participant_ids = sorted({int(p) for p in participant_ids} | _missing)
+    except _SkipEnsure:
+        pass
+    except Exception as _e:
+        print(f"[task_threads] assignee lookup failed task={task_id} exc={type(_e).__name__} (thread created without it)", file=sys.stderr)
     thread_resp = client.post_dm_thread(participant_ids=participant_ids, task_id=task_id, actor_user_id=actor_id)
     thread_id = thread_resp.get("thread_id") or thread_resp.get("id")
     if thread_id:

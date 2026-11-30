@@ -169,11 +169,14 @@ def _resolve_notify_participants(client, actor_id: str, pid: int | None = None, 
     if roles.get("director"): parts.add(int(roles["director"]))
     if roles.get("lead") or roles.get("lighting_lead"): parts.add(int(roles.get("lead") or roles.get("lighting_lead")))
     if task_id:
+        # cmd_393: 担当者が取れぬ時に黙って捨てぬ(ログへ)。別名(assignee 等)も拾う。
         try:
+            from app.helpers.thread_participants import extract_assignee_ids
             tr = client.get_task(int(task_id), actor_user_id=actor_id) or {} if hasattr(client, "get_task") else {}
-            a = tr.get("assigned_to") or tr.get("assignee_id")
-            if a: parts.add(int(a))
-        except Exception: pass
+            parts |= extract_assignee_ids(tr)
+        except Exception as _e:
+            import sys as _sys
+            print(f"[notify_participants] assignee lookup failed task={task_id} exc={type(_e).__name__} (participants without assignee)", file=_sys.stderr, flush=True)
     if sender_cuid_int is not None: parts.add(sender_cuid_int)
     return sorted(parts), sender_cuid_int
 
@@ -197,7 +200,7 @@ def _notify_thread(client, actor_id: str, participants: list[int], sender_cuid_i
     if hasattr(client, "post_dm_thread") and len(participants) >= 2:
         if task_id is not None:
             from app.helpers.task_threads import get_or_create_task_thread
-            thread_id = get_or_create_task_thread(client, actor_id, task_id, participants, title=thread_title)
+            thread_id = get_or_create_task_thread(client, actor_id, task_id, participants, title=thread_title, ensure_assignee=False)  # participants は _resolve_notify_participants 由来(担当解決済み)
         else:
             thread_resp = client.post_dm_thread(participant_ids=participants, task_id=task_id, actor_user_id=actor_id)
             thread_id = thread_resp.get("thread_id") or thread_resp.get("id")
@@ -1048,6 +1051,7 @@ async def post_asset_upload(
                 thread_id = get_or_create_task_thread(
                     client, actor_id, task_id, participants,
                     title=build_thread_title(proj_name, seq_code, shot_code, task_type, task_id),
+                    known_task=(task_info if "task_info" in locals() else None),  # cmd_393: get_task 二重呼出を避ける
                 )
             else:
                 thread_resp = client.post_dm_thread(
@@ -1703,6 +1707,7 @@ async def post_qc_notify_existing(request: Request, actor_id: str = Depends(get_
         thread_id = get_or_create_task_thread(
             client, actor_id, task_id, participants,
             title=build_thread_title(proj_name, seq_code, shot_code, task_type, task_id),
+            known_task=(task_info if "task_info" in locals() else None),  # cmd_393: get_task 二重呼出を避ける
         )
     else:
         thread_resp = client.post_dm_thread(participant_ids=participants, task_id=task_id, actor_user_id=actor_id)
@@ -1976,11 +1981,35 @@ def get_dm_thread_messages_bff(thread_id: int, actor_id: str = Depends(get_actor
     # cmd_391 (2026-11-30): 失敗を『一律 500』に潰さず、Calendar の status・不通・時切れ・JSON 不正を
     # 原因別の status と理由(detail)に分類し、ログへ原因を残す(画面は detail を表示する)。
     from app.helpers.calendar_errors import CalendarBadPayload, raise_calendar_http_error
+    def _fetch():
+        msgs = client.get_dm_thread_messages(thread_id, actor_user_id=actor_id) or []
+        if not isinstance(msgs, list):
+            raise CalendarBadPayload(type(msgs).__name__)
+        return msgs
     try:
-        messages = client.get_dm_thread_messages(thread_id, actor_user_id=actor_id) or []
-        if not isinstance(messages, list):
-            raise CalendarBadPayload(type(messages).__name__)
+        messages = _fetch()
     except Exception as e:
+        # cmd_393: Calendar 403 かつ操作者がそのタスクの関係者なら、当人のみを参加者へ足して 1 回だけ読み直す。
+        # 関係者以外・1 対 1 符号化スレッド・403 以外は従来どおり(理由つきで返す)。
+        import httpx as _httpx
+        if isinstance(e, _httpx.HTTPStatusError) and e.response.status_code == 403:
+            from app.helpers.thread_participants import try_self_heal, SelfHealFailed
+            try:
+                healed = try_self_heal(client, actor_id, thread_id)
+            except SelfHealFailed as sf:
+                from app.helpers.calendar_errors import classify_calendar_error
+                st, reason, kind, cs = classify_calendar_error(sf.cause)
+                if kind == "calendar_403":  # 読む権限ではなく『足す権限』の話ゆえ文言を改める
+                    reason = "参加者の追加が許可されませんでした(管理者資格を確認・Calendar 403)"
+                import sys as _sys
+                print(f"[dm_messages] thread={thread_id} actor={actor_id} self_heal=add_failed kind={kind} calendar_status={cs if cs is not None else '-'} -> HTTP {st}", file=_sys.stderr, flush=True)
+                raise HTTPException(status_code=st, detail=f"参加者への自動追加に失敗しました: {reason}") from sf.cause
+            if healed:
+                try:
+                    messages = _fetch()
+                except Exception as e2:
+                    raise_calendar_http_error(e2, op="dm_messages_after_heal", thread_id=thread_id, actor_id=actor_id)
+                return JSONResponse(content=messages, headers={"X-Actor-User-Id": actor_id})
         raise_calendar_http_error(e, op="dm_messages", thread_id=thread_id, actor_id=actor_id)
     return JSONResponse(content=messages, headers={"X-Actor-User-Id": actor_id})
 
