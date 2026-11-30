@@ -9,6 +9,7 @@ from jinja2 import Environment, FileSystemLoader
 from app.adapters.calendar_factory import get_calendar_client
 from app.deps import get_actor_id, get_actor_project_role
 from app.helpers.project_resolver import resolve_project_name, resolve_project_members
+from app.helpers.upstream_tasks import build_upstream_tasks
 from app.helpers.task_status import attach_status_meta, get_status_meta_map, NEW_TASK_STATUSES
 from app.qc_delegation import is_qc_delegated
 
@@ -47,6 +48,7 @@ def get_shot_detail(
     # shotID 未設定task(project_detail の「📋 (SHOT 紐付けなし)」集約分)が一切
     # 辿れなかった。project_id が判れば project 全task から shotID 未設定分を
     # 抽出し、project_detail.py と同じ集約対象を表示する。
+    upstream_override = []
     if shot is None and project_id:
         try:
             all_proj_tasks = client.get_tasks_by_project(project_id, actor_user_id=actor_id) or []
@@ -71,6 +73,14 @@ def get_shot_detail(
             tasks = client.get_tasks(id, actor_user_id=actor_id)
         except httpx.ConnectError:
             tasks = []
+        # cmd_395: カット画面の上流工程もタスク画面と同じ規則(案件全task→shotID一致→dependsOn整列→name付)で出す。
+        # project_id は query 優先→shot から。取れぬ/空/例外の時は従来の tasks(get_tasks の素の順)へ落とす。
+        try:
+            _up_pid = (shot.project_id if shot else None) or project_id
+            _up_code = getattr(shot, "shot_code", None) if shot else None
+            upstream_override = build_upstream_tasks(client, _up_pid, _up_code, actor_user_id=actor_id)
+        except Exception:
+            upstream_override = []
 
     try:
         shot_detail_raw = client.get_shot_detail(id, actor_user_id=actor_id) if hasattr(client, "get_shot_detail") else {}
@@ -86,6 +96,9 @@ def get_shot_detail(
     from app.helpers.colors import attach_task_palettes, get_project_palette
     tasks = attach_task_palettes(tasks)
     tasks = attach_status_meta(tasks, client)  # cmd_075: status_color/status_label 動的付与
+    upstream_for_page = tasks
+    if upstream_override:
+        upstream_for_page = attach_status_meta(attach_task_palettes(upstream_override), client)
     project_palette = get_project_palette(project_id) if project_id else None
 
     # 殿御命 2026-07-09 (cmd_076③): project members 取得 (mention 選択用)
@@ -133,7 +146,7 @@ def get_shot_detail(
         name="shot_detail.html",
         context={
             "tasks": tasks,
-            "upstream_tasks": tasks,
+            "upstream_tasks": upstream_for_page,
             "shot_id": id,
             "shot": shot,
             "task_id": None,
@@ -283,50 +296,9 @@ def get_task_detail(
     # 表示順: Layout → Animation → Lighting → Composite ... の workflow 順
     upstream_tasks = []
     try:
-        # 全 project task を一括 fetch
-        all_proj_tasks = []
-        if project_id and hasattr(client, "get_tasks_by_project"):
-            all_proj_tasks = client.get_tasks_by_project(project_id, actor_user_id=actor_id) or []
-        # 同 shotID で filter
+        # cmd_395: 組み立て規則は共有ヘルパ(カット画面と同一)
         target_shot_code = found_shotID or (shot.shot_code if shot else None)
-        same_shot_tasks = []
-        if target_shot_code:
-            same_shot_tasks = [t for t in all_proj_tasks if (t.get("shotID") or "") == target_shot_code]
-        # dependsOn topological sort (chain 順)
-        # まず id 別 lookup
-        by_id = {str(t.get("id")): t for t in same_shot_tasks}
-        # 入次数(依存元なし=0)から topological sort
-        from collections import deque
-        in_degree = {tid: 0 for tid in by_id}
-        for tid, t in by_id.items():
-            for dep in (t.get("dependsOn") or []):
-                # dep は他 shot を指す場合もある(無関係はスキップ)
-                if str(dep) in by_id:
-                    in_degree[tid] += 1
-        queue = deque([tid for tid, d in in_degree.items() if d == 0])
-        sorted_ids = []
-        while queue:
-            tid = queue.popleft()
-            sorted_ids.append(tid)
-            for other_tid, t in by_id.items():
-                if str(tid) in [str(x) for x in (t.get("dependsOn") or [])]:
-                    in_degree[other_tid] -= 1
-                    if in_degree[other_tid] == 0:
-                        queue.append(other_tid)
-        # CalendarTask 風 wrapper に変換
-        for tid in sorted_ids:
-            t = by_id[tid]
-            upstream_tasks.append(type("_TT", (), {
-                "task_id": t.get("id"),
-                "shot_id": t.get("shot_id") or 0,
-                "type": t.get("type", ""),
-                "status": t.get("status", ""),
-                "assignee_id": t.get("assigned_to") or 0,
-                "name": t.get("name", ""),
-                "status_color": t.get("status_color"),
-                "status_label": t.get("status_label"),
-                "status_category": t.get("status_category"),
-            })())
+        upstream_tasks = build_upstream_tasks(client, project_id, target_shot_code, actor_user_id=actor_id)
         # 何も取れなければ fallback (旧)
         if not upstream_tasks and found_shot_id:
             upstream_tasks = client.get_tasks(found_shot_id, actor_user_id=actor_id) or [found_task]
