@@ -441,15 +441,26 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     return JSONResponse(content={"ok": True, "thread_id": thread_id, "participants": list(participants) if 'participants' in dir() else [], "qc_link": qc_link if 'qc_link' in dir() else "", "push_result": push_result, "sse_result": sse_result, "calendar_result": result}, headers={"X-Actor-User-Id": actor_id})
 
 
+_BULK_APPROVE_RETIRED_MSG = "カット一括承認は廃止されました。タスク単位で承認してください"
+
+
 @router.post("/api/bff/shots/{id}/approve")
 def post_shot_approve(
     id: int = Path(...),
     body: dict = None,
     actor_id: str = Depends(get_actor_id),
 ):
-    client = get_calendar_client()
-    result = client.post_shot_approve(id, body or {}, actor_user_id=actor_id)
-    return JSONResponse(content=result, headers={"X-Actor-User-Id": actor_id})
+    """cmd_401: カット(SHOT)一括承認は廃止。Calendar へは中継せず 410 で断る。
+
+    QC 判定権限を確かめぬまま Calendar の一括承認へ渡していた口を塞ぐ。
+    タスク単位の承認は POST /api/bff/qc/approve を使う(従来どおり)。
+    口自体は残す(旧クライアントへ分かる文言を返すため)。
+    """
+    return JSONResponse(
+        content={"ok": False, "error": _BULK_APPROVE_RETIRED_MSG, "detail": _BULK_APPROVE_RETIRED_MSG},
+        status_code=410,
+        headers={"X-Actor-User-Id": actor_id},
+    )
 
 
 @router.post("/api/bff/look_distributions")

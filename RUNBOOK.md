@@ -289,7 +289,7 @@ BFF (API) エンドポイント（bff.py / bff_write.py 確認済）:
 | GET | `/api/bff/shots` | ショット一覧 |
 | GET | `/api/bff/shots/{id}/tasks` | SHOTのタスク一覧 |
 | POST | `/api/bff/retakes` | Retake発行 |
-| POST | `/api/bff/shots/{id}/approve` | SHOT承認 |
+| POST | `/api/bff/shots/{id}/approve` | ~~SHOT一括承認~~ 廃止(cmd_401・410 を返し Calendar へ中継せぬ。タスク単位は `/api/bff/qc/approve`) |
 | POST | `/api/bff/look_distributions` | Look配布 |
 | POST | `/api/bff/timecards/clock_out` | 退勤 |
 | POST | `/api/bff/routines` | ルーティン登録 |
@@ -560,7 +560,7 @@ Authorization: Bearer <サービストークン>
 `GET /api/bff/shots` — ショット一覧（JWT必須）  
 `GET /api/bff/shots/{id}/tasks` — SHOTタスク一覧（JWT必須）  
 `POST /api/bff/retakes` — Retake発行  
-`POST /api/bff/shots/{id}/approve` — SHOT承認  
+`POST /api/bff/shots/{id}/approve` — ~~SHOT一括承認~~ 廃止(cmd_401・410 を返す。タスク単位は `/api/bff/qc/approve`)  
 `POST /api/bff/look_distributions` — Look配布  
 `POST /api/bff/timecards/clock_out` — 退勤打刻  
 `POST /api/bff/routines` — ルーティン登録  

@@ -122,13 +122,15 @@ class TestBffWriteRetakes:
 
 class TestBffWriteShotApprove:
     def test_post_shot_approve_valid_jwt(self, client):
+        # cmd_401: カット一括承認は廃止。410 で断り Calendar へは中継しない
+        # (詳細は test_cmd401_bulk_approve_refused.py)
         with patch("app.routers.bff_write.get_calendar_client") as MockClient:
             mock_inst = MagicMock()
             mock_inst.post_shot_approve.return_value = _MOCK_RESULT
             MockClient.return_value = mock_inst
             resp = client.post("/api/bff/shots/1/approve", json={}, headers=_auth_headers())
-        assert resp.status_code == 200
-        mock_inst.post_shot_approve.assert_called_once()
+        assert resp.status_code == 410
+        mock_inst.post_shot_approve.assert_not_called()
 
     def test_post_shot_approve_no_auth(self, client_no_auth):
         resp = client_no_auth.post("/api/bff/shots/1/approve", json={})
