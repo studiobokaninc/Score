@@ -2047,6 +2047,16 @@ def _admin_read_fallback(client, actor_id: str, thread_id: int):
     書込(参加者追加・既読)は行わぬ。成功なら messages(list)、不要/失敗なら None(呼出側は従来の応答へ戻る)。
     ログ: admin_read_fallback=used / failed / not_needed(非管理者・role 取得失敗は非管理者扱い)。個人の値は書かぬ。"""
     import sys as _sys
+    # QC420C-1: 読めるのは『タスクスレッド』のみ。1 対 1 の符号化スレッド(< ENCODED_PAIR_THREAD_MAX)や
+    # task_threads に行の無いスレッドは対象外(私的な DM を広げぬ)。task 判定を先・admin 判定を後(余計な呼出を増やさぬ)。
+    from app.helpers.thread_participants import ENCODED_PAIR_THREAD_MAX, task_ids_for_thread
+    try:
+        _is_task_thread = int(thread_id) >= ENCODED_PAIR_THREAD_MAX and bool(task_ids_for_thread(thread_id))
+    except (TypeError, ValueError):
+        _is_task_thread = False
+    if not _is_task_thread:
+        print(f"[dm_messages] thread={thread_id} admin_read_fallback=not_task_thread", file=_sys.stderr, flush=True)
+        return None
     try:
         from app.deps import get_actor_role
         is_admin = get_actor_role(actor_id) == "admin"

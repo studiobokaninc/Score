@@ -179,6 +179,32 @@ def test_5_role_lookup_exception_treated_as_non_admin(monkeypatch, db, client):
     assert cal.reads == [str(ADMIN)]
 
 
+def _get_id(c, tid):
+    return c.get(f"/api/bff/dm/threads/{tid}/messages", headers=_auth())
+
+
+def test_7_admin_encoded_pair_thread_no_retry(monkeypatch, db, client, capfd):
+    """QC420C-1 ①: 1 対 1 の符号化スレッド(< 10,000,000)は管理者でも再試行せず 403 のまま・reads は 1 回のみ。"""
+    cal = FakeCal()
+    _setup(monkeypatch, db, cal, "admin")
+    r = _get_id(client, 9_999_999)
+    assert r.status_code == 403
+    assert cal.reads == [str(ADMIN)]
+    assert cal.adds == [] and cal.writes == []
+    assert "admin_read_fallback=not_task_thread" in capfd.readouterr().err
+
+
+def test_8_admin_thread_not_in_task_threads_no_retry(monkeypatch, db, client, capfd):
+    """QC420C-1 ②: task_threads に行の無いスレッド(>= 10,000,000)は管理者でも 403 のまま・再試行せず。"""
+    cal = FakeCal()
+    _setup(monkeypatch, db, cal, "admin")
+    r = _get_id(client, THREAD + 1)  # 台帳に無い
+    assert r.status_code == 403
+    assert cal.reads == [str(ADMIN)]
+    assert cal.adds == [] and cal.writes == []
+    assert "admin_read_fallback=not_task_thread" in capfd.readouterr().err
+
+
 def test_6_retry_is_get_only(monkeypatch, db, client):
     cal = FakeCal()
     _setup(monkeypatch, db, cal, "admin")
