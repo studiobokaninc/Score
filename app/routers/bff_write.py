@@ -2041,6 +2041,32 @@ def get_project_roles_bff(project_id: int, actor_id: str = Depends(get_actor_id)
     return JSONResponse(content=roles, headers={"X-Actor-User-Id": actor_id})
 
 
+def _admin_read_fallback(client, actor_id: str, thread_id: int):
+    """cmd_420: 管理者が参加者でなくともタスクスレッドを『読むだけ』。Calendar が actor 付き読みで 403 を返し、
+    自己修復でも救えず、かつ見る人が管理者のときのみ、actor 無し(管理者 JWT のみ)で GET を 1 回だけ試す。
+    書込(参加者追加・既読)は行わぬ。成功なら messages(list)、不要/失敗なら None(呼出側は従来の応答へ戻る)。
+    ログ: admin_read_fallback=used / failed / not_needed(非管理者・role 取得失敗は非管理者扱い)。個人の値は書かぬ。"""
+    import sys as _sys
+    try:
+        from app.deps import get_actor_role
+        is_admin = get_actor_role(actor_id) == "admin"
+    except Exception:
+        is_admin = False
+    if not is_admin:
+        print(f"[dm_messages] thread={thread_id} admin_read_fallback=not_needed", file=_sys.stderr, flush=True)
+        return None
+    try:
+        msgs = client.get_dm_thread_messages(thread_id, actor_user_id=None) or []
+        if not isinstance(msgs, list):
+            raise ValueError("not a list")
+    except Exception as e:
+        cs = getattr(getattr(e, "response", None), "status_code", None)
+        print(f"[dm_messages] thread={thread_id} admin_read_fallback=failed kind={type(e).__name__} calendar_status={cs if cs is not None else '-'}", file=_sys.stderr, flush=True)
+        return None
+    print(f"[dm_messages] thread={thread_id} admin_read_fallback=used", file=_sys.stderr, flush=True)
+    return msgs
+
+
 @router.get("/api/bff/dm/threads/{thread_id}/messages")
 def get_dm_thread_messages_bff(thread_id: int, actor_id: str = Depends(get_actor_id)):
     """殿御命 2026-06-05 (nibu Phase 2 EP): DM thread 全件 messages 取得 pass-through"""
@@ -2063,22 +2089,31 @@ def get_dm_thread_messages_bff(thread_id: int, actor_id: str = Depends(get_actor
         import httpx as _httpx
         if isinstance(e, _httpx.HTTPStatusError) and e.response.status_code == 403:
             from app.helpers.thread_participants import try_self_heal, SelfHealFailed
+            heal_fail = None
+            healed = False
             try:
                 healed = try_self_heal(client, actor_id, thread_id)
             except SelfHealFailed as sf:
-                from app.helpers.calendar_errors import classify_calendar_error
-                st, reason, kind, cs = classify_calendar_error(sf.cause)
-                if kind == "calendar_403":  # 読む権限ではなく『足す権限』の話ゆえ文言を改める
-                    reason = "参加者の追加が許可されませんでした(管理者資格を確認・Calendar 403)"
-                import sys as _sys
-                print(f"[dm_messages] thread={thread_id} actor={actor_id} self_heal=add_failed kind={kind} calendar_status={cs if cs is not None else '-'} -> HTTP {st}", file=_sys.stderr, flush=True)
-                raise HTTPException(status_code=st, detail=f"参加者への自動追加に失敗しました: {reason}") from sf.cause
+                heal_fail = sf
             if healed:
                 try:
                     messages = _fetch()
                 except Exception as e2:
                     raise_calendar_http_error(e2, op="dm_messages_after_heal", thread_id=thread_id, actor_id=actor_id)
                 return JSONResponse(content=messages, headers={"X-Actor-User-Id": actor_id})
+            # cmd_420: 自己修復で救えず(関係者でない/追加失敗)、見る人が管理者なら、actor を付けず
+            # (管理者 JWT のみ)で読むだけを 1 回試す。参加者へは足さぬ(書込なし)。失敗は従来の応答へ戻る。
+            fb = _admin_read_fallback(client, actor_id, thread_id)
+            if fb is not None:
+                return JSONResponse(content=fb, headers={"X-Actor-User-Id": actor_id})
+            if heal_fail is not None:
+                from app.helpers.calendar_errors import classify_calendar_error
+                st, reason, kind, cs = classify_calendar_error(heal_fail.cause)
+                if kind == "calendar_403":  # 読む権限ではなく『足す権限』の話ゆえ文言を改める
+                    reason = "参加者の追加が許可されませんでした(管理者資格を確認・Calendar 403)"
+                import sys as _sys
+                print(f"[dm_messages] thread={thread_id} actor={actor_id} self_heal=add_failed kind={kind} calendar_status={cs if cs is not None else '-'} -> HTTP {st}", file=_sys.stderr, flush=True)
+                raise HTTPException(status_code=st, detail=f"参加者への自動追加に失敗しました: {reason}") from heal_fail.cause
         raise_calendar_http_error(e, op="dm_messages", thread_id=thread_id, actor_id=actor_id)
     return JSONResponse(content=messages, headers={"X-Actor-User-Id": actor_id})
 
