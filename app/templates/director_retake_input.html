@@ -579,13 +579,16 @@
           .map(el => el.querySelector('span')?.textContent?.trim() || (el.dataset.tc || ''))
           .filter(Boolean);
         // cmd_419: ペイント(dataURL)は comments と同じ並びで paints に載せる(本文が空の行は両方落とす)
-        const _cards = Array.from(document.querySelectorAll('#comment-cards > div'))
+        let _cards = Array.from(document.querySelectorAll('#comment-cards > div'))
           .map(card => ({
             tc: card.querySelector('p.text-rose-600')?.textContent?.replace('⏱️','').trim() || '',
             text: card.querySelector('textarea')?.value?.trim() || '',
             paint: (typeof _paintPaths !== 'undefined' && _paintPaths[(card.id || '').replace('comment-card-','')]) || '',
           }))
-          .filter(c => c.text);
+          ;
+        // QC419A-3: 本文が空でペイントだけのカードは黙って落とさぬ(送信前に止める・submitRetake 側)
+        const paintOnlyCount = _cards.filter(c => !c.text && c.paint).length;
+        _cards = _cards.filter(c => c.text);
         const comments = _cards.map(c => ({tc: c.tc, text: c.text}));
         const paints = _cards.map(c => c.paint);
         const direction = (document.getElementById('retake-direction') || {}).value?.trim() || '';
@@ -596,7 +599,7 @@
         const refImgs = (window._refFiles?.img || []).map(f => f.name);
         const refVideos = (window._refFiles?.video || []).map(f => f.name);
         const refDocs = (window._refFiles?.doc || []).map(f => f.name);
-        return { markers, comments, paints, direction, priority, due, refUrl, refImgs, refVideos, refDocs };
+        return { markers, comments, paints, paintOnlyCount, direction, priority, due, refUrl, refImgs, refVideos, refDocs };
       }
       function renderPreview() {
         const d = _collectRetakeData();
@@ -675,6 +678,12 @@
         btn.textContent = '🚀 送信中...';
 
         const d = _collectRetakeData();
+        // QC419A-3: 本文が空でペイントだけのカードがあれば、黙って落とさず送信前に止める
+        if (d.paintOnlyCount > 0) {
+          _setSubmitStatus(`❌ 本文が空でペイントだけのカードが ${d.paintOnlyCount} 件あります。本文を入れてください(入力はそのまま残してあります)`, 'text-rose-600 font-bold');
+          btn.disabled = false; btn.textContent = orig;
+          return;
+        }
         // 失敗時も入力(本文・タイムコード・ペイント・参照素材)は DOM / _paintPaths / _refFiles に残す(消さぬ)=そのまま再送できる
         let paints = [];
         try {
@@ -715,11 +724,16 @@
           if (resp.ok && data.ok !== false) {
             const warns = Array.isArray(data.warnings) ? data.warnings : [];
             if (warns.length) {
+              // QC419A-5: 警告がある時は『発行しました』のモーダルで警告を覆わぬ(モーダルを出さない)
               _setSubmitStatus('⚠️ 発令は Calendar へ届きましたが、次の処理に失敗しました: ' + warns.map(_escapeHtml).join(' / ') + '(再送せず、担当者へ直接ご連絡ください)', 'text-amber-600 font-bold');
             } else {
               _setSubmitStatus(`✅ 発行完了 — thread=${data.thread_id||'?'} / push=${(data.push_result||{}).sent||0} / sse=${(data.sse_result||{}).delivered||0}`);
+              showRetakeModal();
             }
-            showRetakeModal();
+          } else if (data.stage === 'calendar_unknown') {
+            // QC419A-1: 届いたか不明。二重発令の恐れを文で示す(再送ボタンは出す)
+            _setSubmitStatus('⚠️ ' + _escapeHtml(data.detail || '') + '(Calendar が受け取っていた場合、再送すると二重に発令される恐れがあります。入力はそのまま残してあります)', 'text-amber-600 font-bold');
+            btn.disabled = false; btn.textContent = orig;
           } else {
             const why = data.detail || data.error || ('HTTP ' + resp.status);
             const stage = data.stage ? `[${_escapeHtml(data.stage)}] ` : '';

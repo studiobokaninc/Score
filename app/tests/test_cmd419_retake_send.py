@@ -209,6 +209,36 @@ class TestFailureVisible:
         cal.patch_task.assert_not_called()
         assert _saved_dirs() == []
 
+    @pytest.mark.parametrize("exc", [
+        httpx.ReadTimeout("slow"), httpx.WriteTimeout("slow"), httpx.RemoteProtocolError("cut"),
+    ])
+    def test_calendar_no_response_keeps_dir_and_says_unknown(self, client, exc):
+        # QC419A-1: 届いたか不明(応答なし)は控えを消さず・qc_fb も DM も走らせず・専用の文言で返す
+        cal = _cal()
+        cal.post_retakes.side_effect = exc
+        resp = _post(client, cal, _form())
+        j = resp.json()
+        assert resp.status_code == 502 and j["ok"] is False and j["stage"] == "calendar_unknown"
+        assert j["detail"] == retake_store.CALENDAR_UNKNOWN_DETAIL
+        assert "発令が届いている事があります" in j["detail"]
+        assert len(_saved_dirs()) == 1 and (_saved_dirs()[0] / "meta.json").is_file()
+        cal.patch_task.assert_not_called()
+        cal.post_dm_thread.assert_not_called()
+
+    def test_connect_timeout_is_still_cleaned_up(self, client):
+        # 送る前に失敗(ConnectTimeout)は従来どおり calendar_post・控えは後始末
+        cal = _cal()
+        cal.post_retakes.side_effect = httpx.ConnectTimeout("no connect")
+        j = _post(client, cal, _form()).json()
+        assert j["stage"] == "calendar_post" and _saved_dirs() == []
+
+    def test_save_dir_name_uses_integer_shot_id(self, client):
+        # QC419A-4: dir 名に整数化済みの shot_id を使う(" 5 " のような前後空白でも安全)
+        cal = _cal()
+        r = _post(client, cal, _form(shot_id=" 5 "))
+        assert r.status_code == 200
+        assert f"_5_" in r.json()["retake_id"]
+
     def test_resend_after_failure_works_and_leaves_one_record(self, client):
         cal = _cal()
         cal.post_retakes.side_effect = [httpx.ConnectError("down"), {"ok": True}]

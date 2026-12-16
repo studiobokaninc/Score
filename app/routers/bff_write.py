@@ -346,7 +346,7 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     _retake_id = None
     if is_multipart:
         try:
-            _retake_id, ref_dir = _rs.make_retake_dir(body.get("shot_id", "x"))
+            _retake_id, ref_dir = _rs.make_retake_dir(shot_id)
         except Exception as _e:
             return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存先を作れませんでした: {type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
         saved = {"img": [], "video": [], "doc": []}
@@ -396,6 +396,10 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     try:
         result = client.post_retakes(cal_body, actor_user_id=actor_id) if hasattr(client, "post_retakes") else {}
     except Exception as _e:
+        if _rs.is_delivery_unknown(_e):
+            # QC419A-1: 応答が無かっただけで Calendar は受け取っている事がある。控えは消さず残し、
+            # qc_fb も DM も走らせぬ(再送は Calendar 側を確かめてから)。
+            return JSONResponse(content={"ok": False, "stage": "calendar_unknown", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id}, status_code=502)
         cleanup_err = _cleanup_retake_dir(ref_dir) if ref_dir is not None else None
         content = {"ok": False, "stage": "calendar_post", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id}
         if cleanup_err:

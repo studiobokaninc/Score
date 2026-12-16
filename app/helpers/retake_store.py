@@ -145,8 +145,25 @@ def build_calendar_body(body: dict, paints: list[dict | None] | None = None) -> 
     return out
 
 
+CALENDAR_UNKNOWN_DETAIL = "Calendar の応答がありませんでした。発令が届いている事があります。Calendar 側で確かめてから再送してください"
+
+try:  # httpx は Calendar 呼出で既に必須依存
+    import httpx as _httpx
+    # 送信後に応答が来ぬ型 = Calendar が受け取ったか不明(再送で二重発令になり得る)
+    _DELIVERY_UNKNOWN = (_httpx.ReadTimeout, _httpx.WriteTimeout, _httpx.RemoteProtocolError)
+except Exception:  # pragma: no cover
+    _DELIVERY_UNKNOWN = ()
+
+
+def is_delivery_unknown(exc: Exception) -> bool:
+    """届いたか不明な失敗か(ConnectError/ConnectTimeout=送る前に失敗 は含まぬ)。"""
+    return bool(_DELIVERY_UNKNOWN) and isinstance(exc, _DELIVERY_UNKNOWN)
+
+
 def describe_calendar_error(exc: Exception) -> str:
     """Calendar POST の例外を、画面に出せる理由の文へ(握りつぶさぬ)。"""
+    if is_delivery_unknown(exc):
+        return CALENDAR_UNKNOWN_DETAIL
     resp = getattr(exc, "response", None)
     if resp is not None:
         try:
