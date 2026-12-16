@@ -34,6 +34,7 @@ uploads/
 # Asset Upload 新設枠 (cmd_252) の実体保存先 (subtask_258a: uploads/ が
 # root所有で書込不可のため uploads/ の外側に配置)
 asset_uploads/
+retake_refs/
 
 # task_threads 衝突スキップの可視化ログ (cmd_279丁・QC279D-1(二)・実行時生成)
 app/data/task_thread_collision_log.jsonl

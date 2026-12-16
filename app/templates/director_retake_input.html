@@ -578,12 +578,16 @@
         const markers = Array.from(document.querySelectorAll('#timeline-bar [data-marker-id]'))
           .map(el => el.querySelector('span')?.textContent?.trim() || (el.dataset.tc || ''))
           .filter(Boolean);
-        const comments = Array.from(document.querySelectorAll('#comment-cards > div'))
+        // cmd_419: ペイント(dataURL)は comments と同じ並びで paints に載せる(本文が空の行は両方落とす)
+        const _cards = Array.from(document.querySelectorAll('#comment-cards > div'))
           .map(card => ({
             tc: card.querySelector('p.text-rose-600')?.textContent?.replace('⏱️','').trim() || '',
             text: card.querySelector('textarea')?.value?.trim() || '',
+            paint: (typeof _paintPaths !== 'undefined' && _paintPaths[(card.id || '').replace('comment-card-','')]) || '',
           }))
           .filter(c => c.text);
+        const comments = _cards.map(c => ({tc: c.tc, text: c.text}));
+        const paints = _cards.map(c => c.paint);
         const direction = (document.getElementById('retake-direction') || {}).value?.trim() || '';
         const priorityEl = document.querySelector('input[name="priority"]:checked');
         const priority = priorityEl ? priorityEl.value : 'high';
@@ -592,7 +596,7 @@
         const refImgs = (window._refFiles?.img || []).map(f => f.name);
         const refVideos = (window._refFiles?.video || []).map(f => f.name);
         const refDocs = (window._refFiles?.doc || []).map(f => f.name);
-        return { markers, comments, direction, priority, due, refUrl, refImgs, refVideos, refDocs };
+        return { markers, comments, paints, direction, priority, due, refUrl, refImgs, refVideos, refDocs };
       }
       function renderPreview() {
         const d = _collectRetakeData();
@@ -634,6 +638,32 @@
       // 初回 render
       setTimeout(renderPreview, 100);
 
+      // cmd_419: ペイントを長辺 1280px へ縮小して PNG 化(大きな絵で送信が通らぬのを避ける)
+      const _PAINT_MAX_EDGE = 1280;
+      const _PAINT_MAX_BYTES = 1.5 * 1024 * 1024;  // 縮小後もこれを超えたら黙って落とさず送信を止める
+      function _shrinkPaint(dataURL) {
+        return new Promise((resolve, reject) => {
+          if (!dataURL) return resolve('');
+          const img = new Image();
+          img.onload = function() {
+            const scale = Math.min(1, _PAINT_MAX_EDGE / Math.max(img.width, img.height));
+            const c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(img.width * scale));
+            c.height = Math.max(1, Math.round(img.height * scale));
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            resolve(c.toDataURL('image/png'));
+          };
+          img.onerror = function() { reject(new Error('ペイント画像を読み込めません')); };
+          img.src = dataURL;
+        });
+      }
+      function _setSubmitStatus(html, cls) {
+        const el = document.getElementById('submit-status');
+        if (!el) return;
+        el.className = 'text-xs mt-2 text-center ' + (cls || 'text-slate-500');
+        el.innerHTML = html;
+      }
+
       async function submitRetake() {
         const btn = document.getElementById('retake-submit-btn');
         const orig = btn.textContent;
@@ -645,6 +675,21 @@
         btn.textContent = '🚀 送信中...';
 
         const d = _collectRetakeData();
+        // 失敗時も入力(本文・タイムコード・ペイント・参照素材)は DOM / _paintPaths / _refFiles に残す(消さぬ)=そのまま再送できる
+        let paints = [];
+        try {
+          paints = await Promise.all(d.paints.map(_shrinkPaint));
+        } catch (e) {
+          _setSubmitStatus('❌ ' + _escapeHtml(e.message) + '(入力はそのまま残してあります)', 'text-rose-600 font-bold');
+          btn.disabled = false; btn.textContent = orig;
+          return;
+        }
+        const tooBig = paints.findIndex(p => p && (p.length * 3 / 4) > _PAINT_MAX_BYTES);
+        if (tooBig >= 0) {
+          _setSubmitStatus(`❌ ${tooBig + 1} 件目のペイントが大きすぎます(縮小後 ${Math.round(paints[tooBig].length * 3 / 4 / 1024)}KB・上限 ${Math.round(_PAINT_MAX_BYTES / 1024)}KB)。描き直すか枚数を減らして再送してください`, 'text-rose-600 font-bold');
+          btn.disabled = false; btn.textContent = orig;
+          return;
+        }
         // body 構築
         const fd = new FormData();
         fd.append('shot_id', {{ shot_id or 0 }});
@@ -652,6 +697,7 @@
         {% if latest_asset %}fd.append('asset_id', {{ latest_asset.id|default(0) }});{% endif %}
         fd.append('markers', JSON.stringify(d.markers));
         fd.append('comments', JSON.stringify(d.comments));
+        fd.append('comment_paints', JSON.stringify(paints));
         fd.append('direction', d.direction);
         fd.append('priority', d.priority);
         fd.append('due_date', d.due);
@@ -665,18 +711,23 @@
             body: fd,
           });
           const data = await resp.json().catch(() => ({}));
-          if (resp.ok) {
-            const statusE = document.getElementById('submit-status');
-            if (statusE) statusE.innerHTML = `✅ 発行完了 — thread=${data.thread_id||'?'} / push=${(data.push_result||{}).sent||0} / sse=${(data.sse_result||{}).delivered||0}`;
+          // cmd_419: HTTP 200 でも ok:false なら発行完了を出さぬ。理由を示し、入力を残して再送可にする。
+          if (resp.ok && data.ok !== false) {
+            const warns = Array.isArray(data.warnings) ? data.warnings : [];
+            if (warns.length) {
+              _setSubmitStatus('⚠️ 発令は Calendar へ届きましたが、次の処理に失敗しました: ' + warns.map(_escapeHtml).join(' / ') + '(再送せず、担当者へ直接ご連絡ください)', 'text-amber-600 font-bold');
+            } else {
+              _setSubmitStatus(`✅ 発行完了 — thread=${data.thread_id||'?'} / push=${(data.push_result||{}).sent||0} / sse=${(data.sse_result||{}).delivered||0}`);
+            }
             showRetakeModal();
           } else {
-            const statusE = document.getElementById('submit-status');
-            if (statusE) statusE.innerHTML = '❌ HTTP ' + resp.status + ': ' + (data.detail || '');
+            const why = data.detail || data.error || ('HTTP ' + resp.status);
+            const stage = data.stage ? `[${_escapeHtml(data.stage)}] ` : '';
+            _setSubmitStatus('❌ 発行できませんでした: ' + stage + _escapeHtml(typeof why === 'string' ? why : JSON.stringify(why)) + '(入力はそのまま残してあります。直して再送できます)', 'text-rose-600 font-bold');
             btn.disabled = false; btn.textContent = orig;
           }
         } catch (e) {
-          const statusE = document.getElementById('submit-status');
-          if (statusE) statusE.innerHTML = '❌ 例外: ' + e.message;
+          _setSubmitStatus('❌ 通信に失敗しました: ' + _escapeHtml(e.message) + '(入力はそのまま残してあります。再送できます)', 'text-rose-600 font-bold');
           btn.disabled = false; btn.textContent = orig;
         }
       }

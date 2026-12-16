@@ -262,10 +262,12 @@ def get_retake_view(
 
     latest_meta = None
     version_record_missing = False
-    refs_root = _Path("/tmp/score_retake_refs")
-    if refs_root.exists():
+    # cmd_419: 新置き場 retake_refs/ と旧 /tmp(互換)の両方を走査
+    from app.helpers import retake_store as _rs419
+    _ref_roots = [r for r in _rs419.roots() if r.exists()]
+    if _ref_roots:
         candidates = []
-        for d in refs_root.iterdir():
+        for d in [x for r in _ref_roots for x in r.iterdir()]:
             if d.is_dir() and (d / "meta.json").exists():
                 try:
                     m = _json_m.loads((d / "meta.json").read_text(encoding="utf-8"))

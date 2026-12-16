@@ -6,7 +6,7 @@ pages_director.py の get_retake_view が持つ /tmp/score_retake_refs/*/meta.js
 import json
 from pathlib import Path
 
-_REFS_ROOT = Path("/tmp/score_retake_refs")
+from app.helpers import retake_store as _rs
 
 
 def get_task_retake_asset_ids(shot_id, task_id) -> set[int]:
@@ -14,9 +14,9 @@ def get_task_retake_asset_ids(shot_id, task_id) -> set[int]:
     (asset_id が meta に無い古いデータは無視 — 該当 task に retake はあるが
     どの asset かは不明なため、誤って全 asset にボタンを出さないほうを選ぶ。)"""
     asset_ids: set[int] = set()
-    if not _REFS_ROOT.exists():
-        return asset_ids
-    for d in _REFS_ROOT.iterdir():
+    # cmd_419: 新置き場 retake_refs/ を先に・旧 /tmp も互換で読む
+    _dirs = [d for r in _rs.roots() if r.exists() for d in r.iterdir()]
+    for d in _dirs:
         if not (d.is_dir() and (d / "meta.json").exists()):
             continue
         try:

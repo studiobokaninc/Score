@@ -225,75 +225,43 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     """殿御命 2026-06-05: Retake 発行 + SHOT thread に「🔁 Retake 発令」 投稿 (multipart 対応)"""
     client = get_calendar_client()
     # multipart or JSON 両対応
+    # cmd_419: 順序は 検査(403)→入力検証→保存→Calendar POST→qc_fb→DM。
+    # 旧実装は保存が権限検査より前・Calendar POST が最後で失敗を握りつぶしていた。
+    from app.helpers import retake_store as _rs
     content_type = request.headers.get("content-type", "")
-    if "multipart" in content_type:
+    is_multipart = "multipart" in content_type
+    upload_items = []  # (kind, filename, bytes) — 保存は検査の後
+    paint_raw = None
+    if is_multipart:
         form = await request.form()
-        body = {k: v for k, v in form.items() if not k.startswith("ref_")}
+        body = {k: v for k, v in form.items() if not k.startswith("ref_") and k != "comment_paints"}
         import json as _json_m
         for jf in ("markers", "comments"):
             v = body.get(jf)
             if isinstance(v, str):
                 try: body[jf] = _json_m.loads(v)
                 except Exception: body[jf] = []
-        # 殿御命 2026-06-05: ref files 実保存 (/tmp/score_retake_refs/{retake_id}/)
-        from pathlib import Path as _Path
-        import time as _time
-        _retake_id = f"r_{int(_time.time())}_{body.get('shot_id','?')}"
-        ref_dir = _Path(f"/tmp/score_retake_refs/{_retake_id}")
-        ref_dir.mkdir(parents=True, exist_ok=True)
-        ref_imgs_saved = []
-        ref_videos_saved = []
-        ref_docs_saved = []
+        _cp = form.get("comment_paints")
+        if isinstance(_cp, str) and _cp:
+            try: paint_raw = _json_m.loads(_cp)
+            except Exception: paint_raw = "__invalid__"
         for k, v in form.items():
             if not (k.startswith("ref_img_") or k.startswith("ref_video_") or k.startswith("ref_doc_")):
                 continue
             if hasattr(v, "filename") and hasattr(v, "read"):
                 try:
                     fn = (v.filename or k).replace("/", "_")
-                    p = ref_dir / fn
                     content = await v.read()
-                    p.write_bytes(content)
-                    if k.startswith("ref_img_"): ref_imgs_saved.append(fn)
-                    elif k.startswith("ref_video_"): ref_videos_saved.append(fn)
-                    else: ref_docs_saved.append(fn)
+                    kind = "img" if k.startswith("ref_img_") else ("video" if k.startswith("ref_video_") else "doc")
+                    upload_items.append((kind, fn, content))
                 except Exception:
                     pass
-        body["retake_id"] = _retake_id
-        body["ref_imgs"] = ref_imgs_saved
-        body["ref_videos"] = ref_videos_saved
-        body["ref_docs"] = ref_docs_saved
-        body["ref_img_count"] = len(ref_imgs_saved)
-        body["ref_video_count"] = len(ref_videos_saved)
-        body["ref_doc_count"] = len(ref_docs_saved)
-        # retake meta を別途 JSON 保存 (view 用)
-        meta_path = ref_dir / "meta.json"
-        try:
-            meta_path.write_text(_json_m.dumps({
-                "retake_id": _retake_id,
-                "shot_id": body.get("shot_id"),
-                "task_id": body.get("task_id"),
-                "asset_id": body.get("asset_id"),
-                "direction": body.get("direction") or "",
-                "priority": body.get("priority") or "high",
-                "due_date": body.get("due_date") or "",
-                "reference_url": body.get("reference_url") or "",
-                "markers": body.get("markers") or [],
-                "comments": body.get("comments") or [],
-                "ref_imgs": ref_imgs_saved,
-                "ref_videos": ref_videos_saved,
-                "ref_docs": ref_docs_saved,
-                "submitted_at": __import__("datetime").datetime.now().isoformat(),
-                "submitted_by": actor_id,
-            }, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
     else:
         body = await request.json()
+        paint_raw = body.pop("comment_paints", None) if isinstance(body, dict) else None
 
     # 殿御命 2026-06-05: multipart の場合 全 field string → int 変換
-    def _to_int(v):
-        try: return int(v) if v not in (None, "", "None") else None
-        except (ValueError, TypeError): return None
+    _to_int = _rs.to_int
     shot_id = _to_int(body.get("shot_id"))
     task_id = _to_int(body.get("task_id"))
     asset_id = _to_int(body.get("asset_id"))
@@ -305,7 +273,18 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     ref_url = (body.get("reference_url") or "").strip()
 
     # cmd_141: Retake(差戻し)発行は判定権限アクター限定 (既存 UI ゲートの server 側実装)
+    # cmd_419: 保存より前に検査する(403 の時は何も残さぬ)。
     _require_qc_judge_authority(actor_id, task_id=task_id, shot_id=shot_id)
+
+    # cmd_419: 入力検証(保存前)。shot_id は Calendar の必須整数。ペイントは上限・形式を検査。
+    if shot_id is None:
+        return JSONResponse(content={"ok": False, "stage": "validate", "detail": "shot_id が整数ではありません"}, status_code=400)
+    try:
+        if paint_raw == "__invalid__":
+            raise _rs.RetakeInputError(400, "ペイント(comment_paints)の JSON が不正です")
+        paints = _rs.decode_paints(paint_raw, len(comments_list) if isinstance(comments_list, list) else 0)
+    except _rs.RetakeInputError as _e:
+        return JSONResponse(content={"ok": False, "stage": "validate", "detail": _e.detail}, status_code=_e.status)
 
     # 階層解決
     from app.adapters.calendar_client import _to_calendar_uid
@@ -360,10 +339,77 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
             proj_name = p.get("name") or ""
         except Exception: pass
 
+    # cmd_419: ④保存(永続フォルダ)→⑤Calendar POST。失敗したら保存を後始末して 502 で返し、
+    # qc_fb 更新も DM も走らせぬ(戻すべき物を作らぬ)。
+    warnings: list[str] = []
+    ref_dir = None
+    _retake_id = None
+    if is_multipart:
+        try:
+            _retake_id, ref_dir = _rs.make_retake_dir(body.get("shot_id", "x"))
+        except Exception as _e:
+            return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存先を作れませんでした: {type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
+        saved = {"img": [], "video": [], "doc": []}
+        try:
+            for kind, fn, content in upload_items:
+                try:
+                    (ref_dir / fn).write_bytes(content)
+                    saved[kind].append(fn)
+                except Exception as _e:
+                    warnings.append(f"参照素材 {fn} の保存に失敗: {type(_e).__name__}")
+            paint_files = []
+            for i, pt in enumerate(paints):
+                if pt:
+                    pf = f"paint_{i}.{_rs.paint_ext(pt['mime'])}"
+                    (ref_dir / pf).write_bytes(pt["raw"])
+                    paint_files.append({"index": i, "file": pf, "mime": pt["mime"]})
+            body["retake_id"] = _retake_id
+            body["ref_imgs"] = saved["img"]
+            body["ref_videos"] = saved["video"]
+            body["ref_docs"] = saved["doc"]
+            body["ref_img_count"] = len(saved["img"])
+            body["ref_video_count"] = len(saved["video"])
+            body["ref_doc_count"] = len(saved["doc"])
+            (ref_dir / "meta.json").write_text(_json_m.dumps({
+                "retake_id": _retake_id,
+                "shot_id": body.get("shot_id"),
+                "task_id": body.get("task_id"),
+                "asset_id": body.get("asset_id"),
+                "direction": body.get("direction") or "",
+                "priority": body.get("priority") or "high",
+                "due_date": body.get("due_date") or "",
+                "reference_url": body.get("reference_url") or "",
+                "markers": body.get("markers") or [],
+                "comments": body.get("comments") or [],
+                "paints": paint_files,
+                "ref_imgs": saved["img"],
+                "ref_videos": saved["video"],
+                "ref_docs": saved["doc"],
+                "submitted_at": __import__("datetime").datetime.now().isoformat(),
+                "submitted_by": actor_id,
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as _e:
+            _cleanup_retake_dir(ref_dir)
+            return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存に失敗しました: {type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
+
+    cal_body = _rs.build_calendar_body(body, paints)
+    try:
+        result = client.post_retakes(cal_body, actor_user_id=actor_id) if hasattr(client, "post_retakes") else {}
+    except Exception as _e:
+        cleanup_err = _cleanup_retake_dir(ref_dir) if ref_dir is not None else None
+        content = {"ok": False, "stage": "calendar_post", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id}
+        if cleanup_err:
+            content["cleanup_error"] = cleanup_err
+        return JSONResponse(content=content, status_code=502)
+
     # cmd_075 (2026-07-08): TaskStatus 新19値対応 — retake 発令 → 'qc_fb' (社内フィードバック) に PATCH
+    # cmd_419: 失敗を握りつぶさず結果(warnings)に載せ、画面へ出す。
+    task_status_error = None
     if task_id and hasattr(client, "patch_task"):
         try: client.patch_task(int(task_id), {"status": "qc_fb"}, actor_user_id=actor_id)
-        except Exception: pass
+        except Exception as _e:
+            task_status_error = f"task 状態を qc_fb へ更新できませんでした({type(_e).__name__}: {str(_e)[:120]})"
+            warnings.append(task_status_error)
 
     # SHOT thread に Retake 発令 投稿
     thread_id = None
@@ -431,14 +477,21 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
             thread_title=build_thread_title(proj_name, seq_code, shot_code, task_type, task_id),
         )
     except Exception as e:
-        return JSONResponse(content={"ok": False, "error": str(e)[:200]}, status_code=500)
+        # cmd_419: Calendar への発令は済んでいるため全体は失敗にせず、通知の失敗を画面へ出す。
+        notify_error = f"通知(DM/push)に失敗しました({type(e).__name__}: {str(e)[:150]})"
+        warnings.append(notify_error)
+    return JSONResponse(content={"ok": True, "retake_id": _retake_id, "thread_id": thread_id, "participants": list(participants) if 'participants' in dir() else [], "qc_link": qc_link if 'qc_link' in dir() else "", "push_result": push_result, "sse_result": sse_result, "calendar_result": result, "warnings": warnings, "task_status_error": task_status_error}, headers={"X-Actor-User-Id": actor_id})
 
-    # Calendar post_retakes も並行 (旧経路)
+
+def _cleanup_retake_dir(d) -> str | None:
+    """Calendar へ送れなかった発令の控え(今回の発令で自分が作った dir のみ)を片付ける。
+    失敗時は理由の文を返す(黙らぬ)。"""
+    import shutil as _shutil
     try:
-        result = client.post_retakes(body, actor_user_id=actor_id) if hasattr(client, "post_retakes") else {}
-    except Exception:
-        result = {}
-    return JSONResponse(content={"ok": True, "thread_id": thread_id, "participants": list(participants) if 'participants' in dir() else [], "qc_link": qc_link if 'qc_link' in dir() else "", "push_result": push_result, "sse_result": sse_result, "calendar_result": result}, headers={"X-Actor-User-Id": actor_id})
+        _shutil.rmtree(d)
+        return None
+    except Exception as _e:
+        return f"{type(_e).__name__}: {str(_e)[:120]}"
 
 
 _BULK_APPROVE_RETIRED_MSG = "カット一括承認は廃止されました。タスク単位で承認してください"
@@ -1516,8 +1569,9 @@ def get_retake_ref(retake_id: str, filename: str, actor_id: str = Depends(get_ac
     # path traversal 防止: retake_id と filename に / 含まれぬ
     if "/" in retake_id or "/" in filename or ".." in retake_id or ".." in filename:
         raise HTTPException(status_code=400, detail="invalid path")
-    p = _P(f"/tmp/score_retake_refs/{retake_id}/{filename}")
-    if not p.exists() or not p.is_file():
+    from app.helpers import retake_store as _rs419
+    p = _rs419.find_ref_file(retake_id, filename)  # cmd_419: 新置き場→旧 /tmp の順
+    if p is None:
         raise HTTPException(status_code=404, detail="not found")
     return FileResponse(str(p))
 

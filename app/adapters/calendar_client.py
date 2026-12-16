@@ -310,6 +310,7 @@ class CalendarClient:
             f"{self.base_url}/api/retakes",
             json=body,
             headers=self._headers(actor_user_id),
+            timeout=15.0,  # cmd_419: 不通時に無限待ちせず失敗を画面へ返す
         )
         resp.raise_for_status()
         return resp.json()
