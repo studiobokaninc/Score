@@ -161,6 +161,11 @@
       </div>
     </aside>
     <div id="pd-list" class="flex flex-col gap-3 w-full lg:w-1/2 min-w-0">
+      {# cmd_424⑦: 左端の『ソート』ボタン(押す→メンバー選択→決定で、全カット展開+担当のカットに絞る。解除で元へ) #}
+      <div id="pd-sort-bar" class="flex items-center gap-2 flex-wrap">
+        <button type="button" id="pd-sort-btn" onclick="pdSortButton()" class="bg-white/80 border border-slate-300 text-slate-800 rounded-full px-4 py-1.5 text-sm font-bold shadow-sm hover:bg-indigo-50">ソート</button>
+        <span id="pd-sort-note" class="hidden text-xs text-slate-600" translate="no"></span>
+      </div>
       {% for sg in seq_groups %}
       {% set _is_pm = '📋' in (sg.seq_code or '') %}
       {% set _seq_idx = loop.index %}
@@ -182,7 +187,7 @@
             {% for shot in sg.shots %}
             {% set _shotp = shot.palette %}
             {% set _shot_classes = (_shotp.bg ~ ' ' ~ _shotp.border) if _shotp and _shotp.bg else _SHOT_PAL[_seq_hue][loop.index0 % 3] %}
-            <li class="{{ _shot_classes }} border rounded-xl mb-1">
+            <li class="{{ _shot_classes }} border rounded-xl mb-1" data-shot-li data-assignees="{{ (shot.assignee_ids or []) | join(' ') }}">
               <button onclick="toggleShot('{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}')" class="w-full flex items-center gap-2 p-2 text-left text-sm hover:bg-indigo-50 rounded-xl">
                 <span id="arrow-shot-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" data-acc-arrow="shot-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" class="text-slate-500 transition-transform text-xs">▶</span>
                 <span class="font-bold text-slate-700" translate="no">{{ shot.shot_code }}</span>
@@ -201,7 +206,7 @@
                 {% for tk in shot.tasks %}
                 {% set _icon = '🎨' if tk.type == 'Composite' else ('💡' if tk.type in ('Lighting','Look','lighting') else ('🖼️' if tk.type == 'MattePaint' else ('✨' if tk.type in ('FX','fx') else ('📐' if tk.type == 'layout' else '🎬')))) %}
                 {% set _tp = tk.palette or {} %}
-                <a href="/task/{{ tk.id }}" class="flex items-center gap-2 px-3 py-1.5 rounded-xl border {{ _tp.card_bg or 'bg-white/40' }} {{ _tp.card_border or 'border-transparent' }} hover:brightness-105 transition-all text-xs">
+                <a href="/task/{{ tk.id }}" data-sort-task data-assignee="{{ tk.assigned_to if tk.assigned_to not in (None, '') else '' }}" class="flex items-center gap-2 px-3 py-1.5 rounded-xl border {{ _tp.card_bg or 'bg-white/40' }} {{ _tp.card_border or 'border-transparent' }} hover:brightness-105 transition-all text-xs">
                   <span class="shrink-0">{{ _icon }}</span>
                   <span class="font-bold {{ _tp.label or 'text-slate-600' }} truncate" translate="no">{{ tk.name or tk.type or 'task' }}</span>
                   {% if tk.type and tk.type != (tk.name or '') %}
@@ -242,6 +247,31 @@
     </div>
   </main>
 
+  <style>.pd-sort-off{display:none !important}</style>
+  <!-- cmd_424⑦: ソート用メンバー選択 -->
+  <div id="pd-sort-modal" class="hidden fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50" onclick="if(event.target.id==='pd-sort-modal')pdSortClose()">
+    <div class="bg-white rounded-3xl shadow-2xl p-6 w-[28rem] max-w-full max-h-[80vh] flex flex-col" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between mb-2 shrink-0">
+        <h3 class="text-lg font-black text-slate-800">ソート — メンバーを選ぶ</h3>
+        <button type="button" onclick="pdSortClose()" class="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-3 shrink-0">クリックで 1 人を選択。Shift を押しながらクリックで複数選択。決定すると、全カットを開き、選んだメンバーが担当のカットだけを表示します。</p>
+      <div id="pd-sort-list" class="overflow-y-auto flex-1 space-y-1 -mx-1 px-1">
+        {% for m in (sort_members or []) %}
+        <button type="button" data-uid="{{ m.id }}" aria-pressed="false" onclick="pdSortPick(event, this)" class="pd-sort-opt w-full flex items-center gap-2 text-left text-sm border border-slate-200 rounded-xl px-3 py-2 hover:bg-indigo-50">
+          <span class="font-bold text-slate-800 truncate" translate="no">{{ m.name }}</span>
+          <span class="ml-auto text-xs text-slate-500">{{ m.cuts }} カット</span>
+        </button>
+        {% else %}
+        <p class="text-xs text-slate-400 italic">選べるメンバーがいません</p>
+        {% endfor %}
+      </div>
+      <div class="flex justify-end gap-2 mt-4 shrink-0">
+        <button type="button" onclick="pdSortClose()" class="rounded-full px-4 py-2 text-sm border border-slate-300 text-slate-700">キャンセル</button>
+        <button type="button" id="pd-sort-ok" onclick="pdSortConfirm()" class="rounded-full px-5 py-2 text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-700">決定</button>
+      </div>
+    </div>
+  </div>
   <!-- メンバー一覧 modal -->
   <div id="members-modal" class="hidden fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50" onclick="if(event.target.id==='members-modal')closeMembersModal()">
     <div class="bg-white rounded-3xl shadow-2xl p-6 w-[32rem] max-w-full max-h-[80vh] flex flex-col" onclick="event.stopPropagation()">
@@ -431,6 +461,151 @@
       document.querySelectorAll('[data-acc-arrow]').forEach(function (arrow) {
         arrow.classList.toggle('rotate-90', open);
       });
+    }
+    // ===== cmd_424⑦: ソート =====
+    // ★切替点(ここ一箇所): 『担当のカットのみ表示』= 'filter' / 『担当のカットを先頭へ並べ替え』= 'reorder'
+    // 殿の御裁可で並べ替えになった時は、この値を 'reorder' にするだけでよい(下の PD_SORT_MODES に両方の実装あり)。
+    var PD_SORT_MODE = 'filter';
+    var PD_SORT_MODES = {
+      // 絞り込み: 担当でないカットを隠し、該当カットの無い SEQ も隠す
+      // 選んだ者の担当カットの中でも、その者の担当工程(task)だけを出し、他の工程は隠す
+      filter: {
+        apply: function (lis, match, ids) {
+          document.querySelectorAll('#pd-list [data-sort-task]').forEach(function (t) {
+            t.classList.toggle('pd-sort-off', !pdSortTaskMatch(t, ids));
+          });
+          lis.forEach(function (li) { li.classList.toggle('pd-sort-off', !match(li)); });
+          document.querySelectorAll('#pd-list [id^=seq-]').forEach(function (panel) {
+            var card = panel.parentElement;
+            var any = panel.querySelector('[data-shot-li]:not(.pd-sort-off)');
+            if (card) card.classList.toggle('pd-sort-off', !any);
+          });
+        },
+        clear: function (lis) {
+          document.querySelectorAll('#pd-list .pd-sort-off').forEach(function (e) { e.classList.remove('pd-sort-off'); });
+        }
+      },
+      // 並べ替え: 担当のカットを各 SEQ の先頭へ(元の並びは覚えておき、解除で戻す)
+      reorder: {
+        apply: function (lis, match) {
+          document.querySelectorAll('[id^=seq-] > ul').forEach(function (ul) {
+            if (!ul._pdOrig) ul._pdOrig = Array.prototype.slice.call(ul.children);
+            var kids = ul._pdOrig;
+            kids.filter(match).concat(kids.filter(function (k) { return !match(k); }))
+              .forEach(function (k) { ul.appendChild(k); });
+          });
+        },
+        clear: function (lis) {
+          document.querySelectorAll('[id^=seq-] > ul').forEach(function (ul) {
+            if (!ul._pdOrig) return;
+            ul._pdOrig.forEach(function (k) { ul.appendChild(k); });
+            ul._pdOrig = null;
+          });
+        }
+      }
+    };
+    var _pdSortSnap = null;     // ソート前の開閉の状態(解除で戻す)
+    var _pdSortOn = false;
+    // ★絞りの判定はここ一箇所: 工程(task)の担当者 id が、選んだ id に含まれるか
+    function pdSortTaskMatch(taskEl, ids) {
+      var a = taskEl.getAttribute('data-assignee') || '';
+      return a !== '' && ids.indexOf(a) !== -1;
+    }
+    // カット単位の判定は「そのカットの工程のどれかが一致」(上の判定から導く・別の判定を持たぬ)
+    function _pdSortShotMatch(li, ids) {
+      return Array.prototype.some.call(li.querySelectorAll('[data-sort-task]'), function (t) { return pdSortTaskMatch(t, ids); });
+    }
+    // 記憶(案件ごと・この端末のブラウザのみ)。読み書きは try/catch で囲み、無くても正しく描く
+    var PD_SORT_KEY = 'pdSort:v1:{{ project_id | int }}';
+    function _pdSortSave(ids, names) {
+      try { window.localStorage.setItem(PD_SORT_KEY, JSON.stringify({ids: ids, names: names})); } catch (e) {}
+    }
+    function _pdSortForget() {
+      try { window.localStorage.removeItem(PD_SORT_KEY); } catch (e) {}
+    }
+    function _pdSortLoad() {
+      try {
+        var v = JSON.parse(window.localStorage.getItem(PD_SORT_KEY) || 'null');
+        if (v && Array.isArray(v.ids) && v.ids.length && v.ids.every(function (x) { return typeof x === 'string'; })) {
+          return {ids: v.ids, names: Array.isArray(v.names) ? v.names.map(String) : []};
+        }
+      } catch (e) {}
+      return null;
+    }
+    function _pdSortLis() { return Array.prototype.slice.call(document.querySelectorAll('#pd-list [data-shot-li]')); }
+    function pdSortButton() {
+      if (_pdSortOn) { pdSortRelease(); return; }
+      document.getElementById('pd-sort-modal').classList.remove('hidden');
+    }
+    function pdSortClose() { document.getElementById('pd-sort-modal').classList.add('hidden'); }
+    function pdSortPick(ev, btn) {
+      var pressed = btn.getAttribute('aria-pressed') === 'true';
+      var opts = document.querySelectorAll('#pd-sort-list .pd-sort-opt');
+      if (!ev.shiftKey) {
+        // Shift 無し: その 1 人だけを選ぶ(すでにその 1 人だけなら選択を外す)
+        var sole = pressed && _pdSortPicked().length === 1;
+        opts.forEach(function (o) { _pdSortMark(o, false); });
+        _pdSortMark(btn, !sole);
+      } else {
+        _pdSortMark(btn, !pressed);
+      }
+    }
+    function _pdSortMark(btn, on) {
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.classList.toggle('bg-indigo-100', on);
+      btn.classList.toggle('border-indigo-500', on);
+    }
+    function _pdSortPicked() {
+      return Array.prototype.map.call(document.querySelectorAll('#pd-sort-list .pd-sort-opt[aria-pressed=true]'),
+        function (b) { return b.getAttribute('data-uid'); });
+    }
+    function pdSortConfirm() {
+      var ids = _pdSortPicked();
+      if (!ids.length) return;
+      pdSortClose();
+      var names = Array.prototype.map.call(document.querySelectorAll('#pd-sort-list .pd-sort-opt[aria-pressed=true] span:first-child'),
+        function (s) { return s.textContent; });
+      _pdSortApply(ids, names);
+      _pdSortSave(ids, names);
+    }
+    function _pdSortApply(ids, names) {
+      if (_pdSortOn) _pdSortUndo();
+      // 元の開閉を覚え、全部開く
+      _pdSortSnap = {
+        panels: Array.prototype.map.call(document.querySelectorAll('[data-acc-panel]'), function (p) { return [p, p.classList.contains('hidden')]; }),
+        arrows: Array.prototype.map.call(document.querySelectorAll('[data-acc-arrow]'), function (a) { return [a, a.classList.contains('rotate-90')]; })
+      };
+      setAllAccordions(true);
+      var lis = _pdSortLis();
+      var match = function (li) { return _pdSortShotMatch(li, ids); };
+      PD_SORT_MODES[PD_SORT_MODE].apply(lis, match, ids);
+      var n = lis.filter(match).length;
+      var note = document.getElementById('pd-sort-note');
+      note.textContent = names.join('・') + ' の担当: ' + n + ' カット' + (n ? '' : '(該当なし)');
+      note.classList.remove('hidden');
+      document.getElementById('pd-sort-btn').textContent = 'ソート解除';
+      _pdSortOn = true;
+    }
+    function pdSortRelease() {
+      _pdSortUndo();
+      _pdSortForget();   // 『ソート解除』で覚えも消す
+    }
+    // 次に開いた時は、覚えた結果を既定で出す(覚えが無い・壊れていれば何もせず従来どおり)
+    document.addEventListener('DOMContentLoaded', function () {
+      var s = _pdSortLoad();
+      if (s && document.querySelector('#pd-list [data-sort-task]')) _pdSortApply(s.ids, s.names);
+    });
+    function _pdSortUndo() {
+      PD_SORT_MODES[PD_SORT_MODE].clear(_pdSortLis());
+      if (_pdSortSnap) {
+        _pdSortSnap.panels.forEach(function (e) { e[0].classList.toggle('hidden', e[1]); });
+        _pdSortSnap.arrows.forEach(function (e) { e[0].classList.toggle('rotate-90', e[1]); });
+      }
+      _pdSortSnap = null;
+      _pdSortOn = false;
+      var note = document.getElementById('pd-sort-note');
+      note.textContent = ''; note.classList.add('hidden');
+      document.getElementById('pd-sort-btn').textContent = 'ソート';
     }
     // 旧 alias (互換)
     function toggleSEQ(n) { toggleSeq(n); }

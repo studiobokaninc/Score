@@ -100,6 +100,28 @@ def test_unknown_seq_does_not_focus_and_page_still_renders(client, monkeypatch):
     assert "01_lookdev" in html and "02_comp" in html
 
 
+def test_case_and_space_difference_still_focuses(client, monkeypatch):
+    assert _focus_n(_open(client, monkeypatch, "?seq=%2002_COMP%20")) == 2
+
+
+def test_doubled_spelling_still_focuses(client, monkeypatch):
+    assert _focus_n(_open(client, monkeypatch, "?seq=01_lookdev01_lookdev")) == 1
+
+
+def test_url_encoded_non_ascii_seq_is_decoded(client, monkeypatch):
+    import app.adapters.calendar_client as cc
+    monkeypatch.setattr("app.routers.pages_project_detail.resolve_project_name", lambda pid, uid, **kw: "x")
+    monkeypatch.setattr("app.routers.pages_project_detail.resolve_project_members", lambda *a, **kw: [])
+    monkeypatch.setattr(cc.CalendarClient, "get_shots", lambda self, *a, **kw: [_Shot(11, "e0400", "シーケンスA")])
+    monkeypatch.setattr(cc.CalendarClient, "get_my_tasks", lambda self, *a, **kw: [])
+    monkeypatch.setattr(cc.CalendarClient, "get_my_project_detail", lambda self, *a, **kw: {})
+    monkeypatch.setattr(cc.CalendarClient, "get_users", lambda self, *a, **kw: [])
+    monkeypatch.setattr(cc.CalendarClient, "get_tasks_by_project", lambda self, *a, **kw: [_task(1, "シーケンスA", "e0400")])
+    from urllib.parse import quote
+    resp = client.get("/project_detail/126?seq=" + quote("シーケンスA"), headers=_auth_headers())
+    assert resp.status_code == 200 and _focus_n(resp.text) == 1
+
+
 def test_injection_value_never_reaches_output(client, monkeypatch):
     html = _open(client, monkeypatch, "?seq=%22%3E%3Cscript%3Ealert(1)%3C/script%3E")
     assert "alert(1)" not in html

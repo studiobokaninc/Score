@@ -111,14 +111,54 @@ def get_project_detail(project_id: int, request: Request, seq: str = "", actor_i
                 tk["palette"] = get_task_type_palette(tk.get("type"))
             shot["tasks"] = attach_status_meta(shot.get("tasks", []), client)  # cmd_075
 
+    # cmd_424⑦: 『ソート』用 — 各カットの担当者 id(文字列)を data 属性用に付け、選べるメンバー一覧を作る。
+    # 取り元は既に取得済みのデータのみ(カットの task 担当者 + 案件の参加者)。Calendar へは何も足さない。
+    _cut_count: dict = {}
+    _names: dict = {}
+    for sg in seq_groups_list:
+        for shot in sg.get("shots", []):
+            ids = sorted({str(tk["assigned_to"]) for tk in shot.get("tasks", [])
+                          if tk.get("assigned_to") not in (None, "")})
+            shot["assignee_ids"] = ids
+            for i in ids:
+                _cut_count[i] = _cut_count.get(i, 0) + 1
+            for tk in shot.get("tasks", []):
+                if tk.get("assigned_to") not in (None, "") and tk.get("assigned_user_name"):
+                    _names.setdefault(str(tk["assigned_to"]), tk["assigned_user_name"])
+    for m in members or []:
+        _uid = m.get("user_id") if isinstance(m, dict) else getattr(m, "user_id", None)
+        _nm = m.get("name") if isinstance(m, dict) else getattr(m, "name", None)
+        if _uid not in (None, "") and _nm:
+            _names.setdefault(str(_uid), _nm)
+    _sort_ids = set(_cut_count) | set(_names)
+    sort_members = sorted(
+        ({"id": i, "name": _names.get(i) or f"user_{i}", "cuts": _cut_count.get(i, 0)} for i in _sort_ids),
+        key=lambda x: (x["name"], x["id"]),
+    )
+
     # cmd_424: ?seq=<SEQ 名> で開かれたら、その SEQ の位置(1 始まりの整数)だけをテンプレートへ渡す。
     # 利用者の文字列は出力へ入れず、既知の SEQ 名と一致した時だけ番号に置き換える(不明・空は 0 = 従来どおり)。
+    # 一致は、まず完全一致。無ければ綴りの揺れ(前後の空白・大小文字・SEQ001SEQ001 のような重複)を均して照合する
+    # (リテイク画面はカット表の seq_code、この画面は task の seqID を使うため、綴りが揺れ得る)。
+    def _norm_seq(v: str) -> str:
+        v = (v or "").strip()
+        half = len(v) // 2
+        if half > 0 and v[:half] == v[half:]:
+            v = v[:half]
+        return v.casefold()
+
     focus_seq_idx = 0
     if seq:
         for _i, _sg in enumerate(seq_groups_list, start=1):
             if _sg.get("seq_code") == seq:
                 focus_seq_idx = _i
                 break
+        if not focus_seq_idx:
+            _want = _norm_seq(seq)
+            for _i, _sg in enumerate(seq_groups_list, start=1):
+                if _want and _norm_seq(_sg.get("seq_code")) == _want:
+                    focus_seq_idx = _i
+                    break
 
     return _templates.TemplateResponse(
         request=request, name="project_detail.html",
@@ -127,6 +167,7 @@ def get_project_detail(project_id: int, request: Request, seq: str = "", actor_i
             "active": "project",
             "project_id": project_id,
             "focus_seq_idx": focus_seq_idx,
+            "sort_members": sort_members,
             "project_name": project_name,
             "project_info": project_info,
             "project_description": project_description,
