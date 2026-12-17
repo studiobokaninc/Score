@@ -8,9 +8,12 @@
 """
 import base64
 import binascii
+import json as _json
 import os
+import re
 import secrets
 import time
+import uuid
 from pathlib import Path
 
 REFS_ROOT = Path(os.environ.get("SCORE_RETAKE_REFS_DIR") or (Path(__file__).parent.parent.parent / "retake_refs"))
@@ -145,7 +148,99 @@ def build_calendar_body(body: dict, paints: list[dict | None] | None = None) -> 
     return out
 
 
-CALENDAR_UNKNOWN_DETAIL = "Calendar の応答がありませんでした。発令が届いている事があります。Calendar 側で確かめてから再送してください"
+# ---- cmd_427 Step A(Score 側): Calendar の新しい受けの契約(v2) ----------------------
+# 切替: 環境変数 SCORE_CALENDAR_RETAKE_SCHEMA=v2 の時だけ新方式。既定(未設定・その他)は従来の
+# 旧キー併送のまま。切替の時機は殿の許し(Calendar 先行出荷)の後。値は要求ごとに読む(再起動不要)。
+SCHEMA_ENV = "SCORE_CALENDAR_RETAKE_SCHEMA"
+SOURCE_VALUE = "score"   # (source, client_request_id) の source。綴りは Calendar 陣の確定待ち(契約メモ参照)
+_CRID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def schema_is_v2() -> bool:
+    return (os.environ.get(SCHEMA_ENV) or "").strip().lower() == "v2"
+
+
+def new_client_request_id() -> str:
+    return str(uuid.uuid4())
+
+
+def normalize_client_request_id(v) -> str | None:
+    """画面が作った発令ごとの鍵。形式が合えば返し、空・不正は None。"""
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    return v if _CRID_RE.match(v) else None
+
+
+def find_dir_by_client_request_id(crid: str) -> tuple[str, Path] | None:
+    """同じ鍵で既に控えを作っていれば (retake_id, dir) を返す(応答が分からず再送した時に控えを増やさぬ)。"""
+    if not crid or not REFS_ROOT.is_dir():
+        return None
+    for d in sorted((p for p in REFS_ROOT.iterdir() if p.is_dir() and p.name.startswith("r_")), reverse=True):
+        mp = d / "meta.json"
+        if not mp.is_file():
+            continue
+        try:
+            if _json.loads(mp.read_text(encoding="utf-8")).get("client_request_id") == crid:
+                return d.name, d
+        except Exception:
+            continue
+    return None
+
+
+def build_calendar_body_v2(body: dict, paints: list[dict | None] | None, client_request_id: str) -> dict:
+    """Calendar の新しい受け(RetakeCreate)の名だけで組む。旧名(direction・due_date・comments・markers・
+    retake_id・ref_*)は送らぬ。assigned_to は送らぬ(Calendar が task の担当から補う=R12)。
+    asset_id も送らぬ(受けの有無が未確認で、未知キーは 422 になる恐れ)。"""
+    out: dict = {}
+    shot_int = to_int(body.get("shot_id"))
+    out["shot_id"] = shot_int if shot_int is not None else 0
+    task_int = to_int(body.get("task_id"))
+    if task_int is not None:
+        out["task_id"] = task_int
+    out["overall_comment"] = (body.get("direction") or "")
+    out["priority"] = body.get("priority") or "high"
+    due = body.get("due_date")
+    if due:
+        out["deadline"] = due
+    timecodes = []
+    seen = set()
+    for i, c in enumerate(body.get("comments") or []):
+        if not isinstance(c, dict):
+            continue
+        tc = {"timecode": c.get("tc", ""), "comment": c.get("text", "")}
+        p = paints[i] if paints and i < len(paints) else None
+        if p:
+            tc["paint_image"] = p["b64"]
+            tc["paint_mime"] = p["mime"]
+        timecodes.append(tc)
+        seen.add(c.get("tc", ""))
+    for m in body.get("markers") or []:   # 契約: markers は timecodes の行になる(コメントの無い印も落とさぬ)
+        if isinstance(m, str) and m and m not in seen:
+            timecodes.append({"timecode": m, "comment": ""})
+            seen.add(m)
+    out["timecodes"] = timecodes
+    ref = (body.get("reference_url") or "").strip()
+    if ref:
+        out["reference_url"] = ref
+    out["source"] = SOURCE_VALUE
+    out["client_request_id"] = client_request_id
+    return out
+
+
+CALENDAR_CONFLICT_DETAIL = ("同じ発令番号で、内容の違う発令がすでに Calendar にあります。"
+                            "内容を直して送り直した時に出ます。入力は残してあります。画面の指示どおり新しい発令として送り直してください")
+
+
+def calendar_status(exc: Exception) -> int | None:
+    resp = getattr(exc, "response", None)
+    return getattr(resp, "status_code", None) if resp is not None else None
+
+
+CALENDAR_UNKNOWN_DETAIL_V2 = ("Calendar の応答がありませんでした。発令が届いている事があります。"
+                              "もう一度送っても同じ発令番号で送られるため、二重にはなりません")
+
+CALENDAR_UNKNOWN_DETAIL ="Calendar の応答がありませんでした。発令が届いている事があります。Calendar 側で確かめてから再送してください"
 
 try:  # httpx は Calendar 呼出で既に必須依存
     import httpx as _httpx
@@ -163,8 +258,14 @@ def is_delivery_unknown(exc: Exception) -> bool:
 def describe_calendar_error(exc: Exception) -> str:
     """Calendar POST の例外を、画面に出せる理由の文へ(握りつぶさぬ)。"""
     if is_delivery_unknown(exc):
-        return CALENDAR_UNKNOWN_DETAIL
+        return CALENDAR_UNKNOWN_DETAIL_V2 if schema_is_v2() else CALENDAR_UNKNOWN_DETAIL
     resp = getattr(exc, "response", None)
+    if resp is not None and schema_is_v2() and getattr(resp, "status_code", None) == 409:
+        try:
+            text = (resp.text or "")[:200]
+        except Exception:
+            text = ""
+        return f"{CALENDAR_CONFLICT_DETAIL}(Calendar の返答: {text})" if text else CALENDAR_CONFLICT_DETAIL
     if resp is not None:
         try:
             text = (resp.text or "")[:200]

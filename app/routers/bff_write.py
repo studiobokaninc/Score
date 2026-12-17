@@ -273,6 +273,19 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     markers_list = body.get("markers") or []
     ref_url = (body.get("reference_url") or "").strip()
 
+    # cmd_427b: 新方式(SCORE_CALENDAR_RETAKE_SCHEMA=v2・既定は従来)。発令ごとの鍵 client_request_id は
+    # 画面を開いた時に作られ、再送でも同じ値。無ければ(古い画面)サーバーで作る=その場合の再送は別の鍵。
+    _v2 = _rs.schema_is_v2()
+    _crid = None
+    _raw_crid = body.pop("client_request_id", None)   # 旧方式では Calendar へ流さぬ(未知キーになる)
+    if _v2:
+        if _raw_crid not in (None, ""):
+            _crid = _rs.normalize_client_request_id(_raw_crid)
+            if _crid is None:
+                return JSONResponse(content={"ok": False, "stage": "validate", "detail": "発令番号(client_request_id)の形式が不正です。画面を開き直してください"}, status_code=400)
+        else:
+            _crid = _rs.new_client_request_id()
+
     # cmd_141: Retake(差戻し)発行は判定権限アクター限定 (既存 UI ゲートの server 側実装)
     # cmd_419: 保存より前に検査する(403 の時は何も残さぬ)。
     _require_qc_judge_authority(actor_id, task_id=task_id, shot_id=shot_id)
@@ -345,9 +358,15 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     warnings: list[str] = []
     ref_dir = None
     _retake_id = None
+    _reused_dir = False
     if is_multipart:
         try:
-            _retake_id, ref_dir = _rs.make_retake_dir(shot_id)
+            _found = _rs.find_dir_by_client_request_id(_crid) if _v2 else None
+            if _found:   # 応答が分からず同じ鍵で再送された: 控えを増やさず同じ置き場へ書き直す
+                _retake_id, ref_dir = _found
+                _reused_dir = True
+            else:
+                _retake_id, ref_dir = _rs.make_retake_dir(shot_id)
         except Exception as _e:
             return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存先を作れませんでした: {type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
         saved = {"img": [], "video": [], "doc": []}
@@ -373,6 +392,7 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
             body["ref_doc_count"] = len(saved["doc"])
             (ref_dir / "meta.json").write_text(_json_m.dumps({
                 "retake_id": _retake_id,
+                "client_request_id": _crid,
                 "shot_id": body.get("shot_id"),
                 "task_id": body.get("task_id"),
                 "asset_id": body.get("asset_id"),
@@ -390,18 +410,31 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
                 "submitted_by": actor_id,
             }, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as _e:
-            _cleanup_retake_dir(ref_dir)
-            return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存に失敗しました: {type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
+            if not _reused_dir:
+                _cleanup_retake_dir(ref_dir)
+            return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存に失敗しました:{type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
 
-    cal_body = _rs.build_calendar_body(body, paints)
+    cal_body = _rs.build_calendar_body_v2(body, paints, _crid) if _v2 else _rs.build_calendar_body(body, paints)
     try:
         result = client.post_retakes(cal_body, actor_user_id=actor_id) if hasattr(client, "post_retakes") else {}
     except Exception as _e:
         if _rs.is_delivery_unknown(_e):
             # QC419A-1: 応答が無かっただけで Calendar は受け取っている事がある。控えは消さず残し、
             # qc_fb も DM も走らせぬ(再送は Calendar 側を確かめてから)。
-            return JSONResponse(content={"ok": False, "stage": "calendar_unknown", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id}, status_code=502)
-        cleanup_err = _cleanup_retake_dir(ref_dir) if ref_dir is not None else None
+            # cmd_427b(v2): 同じ鍵で再送すれば二重にならぬ。画面は鍵を保って再送できる。
+            _unk = {"ok": False, "stage": "calendar_unknown", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id}
+            if _v2:
+                _unk.update({"client_request_id": _crid, "idempotent_resend": True})
+            return JSONResponse(content=_unk, status_code=502)
+        if _v2 and _rs.calendar_status(_e) == 409:
+            # 同じ鍵で中身が違う(Calendar の 409)。殿向けの平明な理由を出し、画面には新しい鍵を促す。
+            # 控えは(以前の送信で作った物かもしれぬので)再利用した置き場なら消さぬ。
+            _cerr = _cleanup_retake_dir(ref_dir) if (ref_dir is not None and not _reused_dir) else None
+            _c409 = {"ok": False, "stage": "calendar_conflict", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id, "renew_client_request_id": True}
+            if _cerr:
+                _c409["cleanup_error"] = _cerr
+            return JSONResponse(content=_c409, status_code=409)
+        cleanup_err = _cleanup_retake_dir(ref_dir) if (ref_dir is not None and not _reused_dir) else None
         content = {"ok": False, "stage": "calendar_post", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id}
         if cleanup_err:
             content["cleanup_error"] = cleanup_err
@@ -485,7 +518,7 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
         # cmd_419: Calendar への発令は済んでいるため全体は失敗にせず、通知の失敗を画面へ出す。
         notify_error = f"通知(DM/push)に失敗しました({type(e).__name__}: {str(e)[:150]})"
         warnings.append(notify_error)
-    return JSONResponse(content={"ok": True, "retake_id": _retake_id, "thread_id": thread_id, "participants": list(participants) if 'participants' in dir() else [], "qc_link": qc_link if 'qc_link' in dir() else "", "push_result": push_result, "sse_result": sse_result, "calendar_result": result, "warnings": warnings, "task_status_error": task_status_error}, headers={"X-Actor-User-Id": actor_id})
+    return JSONResponse(content={"ok": True, "retake_id": _retake_id, "client_request_id": _crid, "thread_id": thread_id, "participants": list(participants) if 'participants' in dir() else [], "qc_link": qc_link if 'qc_link' in dir() else "", "push_result": push_result, "sse_result": sse_result, "calendar_result": result, "warnings": warnings, "task_status_error": task_status_error}, headers={"X-Actor-User-Id": actor_id})
 
 
 def _cleanup_retake_dir(d) -> str | None:

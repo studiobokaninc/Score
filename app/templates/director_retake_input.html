@@ -676,6 +676,20 @@
         el.innerHTML = html;
       }
 
+      // cmd_427b: 発令の鍵(画面を開いた時に1つ作り、再送では同じ値を使う。発令が済む/内容違いで拒まれた時だけ作り直す)
+      let _clientRequestId = null;
+      function _newClientRequestId() {
+        try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
+        const a = new Uint8Array(16);
+        (window.crypto || window.msCrypto).getRandomValues(a);
+        return Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
+      }
+      function _getClientRequestId() {
+        if (!_clientRequestId) _clientRequestId = _newClientRequestId();
+        return _clientRequestId;
+      }
+      _getClientRequestId();
+
       async function submitRetake() {
         const btn = document.getElementById('retake-submit-btn');
         const orig = btn.textContent;
@@ -710,6 +724,8 @@
         }
         // body 構築
         const fd = new FormData();
+        // cmd_427b: 発令ごとの鍵。画面を開いた時に作った値を再送でも使い回す(二重発令を Calendar が防ぐ)
+        fd.append('client_request_id', _getClientRequestId());
         fd.append('shot_id', {{ shot_id or 0 }});
         {% if task_id %}fd.append('task_id', {{ task_id }});{% endif %}
         {% if latest_asset %}fd.append('asset_id', {{ latest_asset.id|default(0) }});{% endif %}
@@ -731,6 +747,7 @@
           const data = await resp.json().catch(() => ({}));
           // cmd_419: HTTP 200 でも ok:false なら発行完了を出さぬ。理由を示し、入力を残して再送可にする。
           if (resp.ok && data.ok !== false) {
+            _clientRequestId = null;   // 発令が済んだ: 次の発令は新しい鍵
             const warns = Array.isArray(data.warnings) ? data.warnings : [];
             if (warns.length) {
               // QC419A-5: 警告がある時は『発行しました』のモーダルで警告を覆わぬ(モーダルを出さない)
@@ -741,7 +758,17 @@
             }
           } else if (data.stage === 'calendar_unknown') {
             // QC419A-1: 届いたか不明。二重発令の恐れを文で示す(再送ボタンは出す)
-            _setSubmitStatus('⚠️ ' + _escapeHtml(data.detail || '') + '(Calendar が受け取っていた場合、再送すると二重に発令される恐れがあります。入力はそのまま残してあります)', 'text-amber-600 font-bold');
+            // cmd_427b: 新方式(idempotent_resend)は同じ鍵で再送するので二重にならぬ。鍵は保つ。
+            if (data.idempotent_resend) {
+              _setSubmitStatus('⚠️ ' + _escapeHtml(data.detail || '') + '(入力はそのまま残してあります。もう一度「発行」を押してください)', 'text-amber-600 font-bold');
+            } else {
+              _setSubmitStatus('⚠️ ' + _escapeHtml(data.detail || '') + '(Calendar が受け取っていた場合、再送すると二重に発令される恐れがあります。入力はそのまま残してあります)', 'text-amber-600 font-bold');
+            }
+            btn.disabled = false; btn.textContent = orig;
+          } else if (data.stage === 'calendar_conflict' || data.renew_client_request_id) {
+            // cmd_427b: 同じ発令番号で内容違い(409)。理由を平明に出し、次の送信は新しい鍵で(新規の発令として)
+            _clientRequestId = null;
+            _setSubmitStatus('❌ ' + _escapeHtml(data.detail || '') + '', 'text-rose-600 font-bold');
             btn.disabled = false; btn.textContent = orig;
           } else {
             const why = data.detail || data.error || ('HTTP ' + resp.status);
