@@ -349,6 +349,24 @@
       content.classList.toggle('hidden');
       if (arrow) arrow.classList.toggle('rotate-90');
     }
+    // cmd_424: ?seq= で開かれた時、その SEQ を展開・スクロール・強調(番号はサーバーが整数へ解いたもののみ)
+    (function () {
+      var n = {{ focus_seq_idx | default(0) | int }};
+      if (!n) return;
+      document.addEventListener('DOMContentLoaded', function () {
+        var panel = document.getElementById('seq-' + n);
+        if (!panel) return;
+        panel.classList.remove('hidden');
+        var arrow = document.getElementById('arrow-' + n);
+        if (arrow) arrow.classList.add('rotate-90');
+        var card = panel.parentElement;
+        if (card) {
+          card.id = 'pd-focus-seq';
+          card.classList.add('ring-4', 'ring-indigo-400');
+          card.scrollIntoView({block: 'start', behavior: 'smooth'});
+        }
+      });
+    })();
     function toggleShot(key) {
       const content = document.getElementById('shot-tasks-' + key);
       const arrow = document.getElementById('arrow-shot-' + key);

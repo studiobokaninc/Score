@@ -15,7 +15,7 @@ _templates = Jinja2Templates(directory="app/templates")
 
 
 @router.get("/project_detail/{project_id}")
-def get_project_detail(project_id: int, request: Request, actor_id: str = Depends(get_actor_id)):
+def get_project_detail(project_id: int, request: Request, seq: str = "", actor_id: str = Depends(get_actor_id)):
     client = get_calendar_client()
     # cmd_378: 役職は「その案件での役職」で解く(URL の project_id 基準)
     role = get_actor_project_role(actor_id, project_id, client=client)
@@ -111,12 +111,22 @@ def get_project_detail(project_id: int, request: Request, actor_id: str = Depend
                 tk["palette"] = get_task_type_palette(tk.get("type"))
             shot["tasks"] = attach_status_meta(shot.get("tasks", []), client)  # cmd_075
 
+    # cmd_424: ?seq=<SEQ 名> で開かれたら、その SEQ の位置(1 始まりの整数)だけをテンプレートへ渡す。
+    # 利用者の文字列は出力へ入れず、既知の SEQ 名と一致した時だけ番号に置き換える(不明・空は 0 = 従来どおり)。
+    focus_seq_idx = 0
+    if seq:
+        for _i, _sg in enumerate(seq_groups_list, start=1):
+            if _sg.get("seq_code") == seq:
+                focus_seq_idx = _i
+                break
+
     return _templates.TemplateResponse(
         request=request, name="project_detail.html",
         context={
             "role": role,
             "active": "project",
             "project_id": project_id,
+            "focus_seq_idx": focus_seq_idx,
             "project_name": project_name,
             "project_info": project_info,
             "project_description": project_description,
