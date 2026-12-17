@@ -125,6 +125,9 @@ class FakeCal:
 def bff(monkeypatch, db):
     holder = {"c": FakeCal()}
     monkeypatch.setattr("app.routers.bff_write.get_calendar_client", lambda: holder["c"])
+    # cmd_420: 管理者の再試行(reads==2)は操作者が admin の時だけ走る。役職を自ら固定し、
+    # 共有の模擬状態ファイル(/tmp/score_mock_state.yaml)に頼らぬ。
+    monkeypatch.setattr("app.deps.get_actor_role", lambda _a: "admin")
     app.dependency_overrides[get_actor_id] = lambda: str(ME)
     with TestClient(app) as c:
         c.h = holder
