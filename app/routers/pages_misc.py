@@ -122,7 +122,10 @@ def get_messages(request: Request, thread: str | None = None, actor_id: str = De
     # cmd_325a (2026-10-15): 複数taskが共用するthreadは画面に明示する(他taskの会話が
     # 同居している事を伏せたまま『このtaskのthread』として見せぬため)。
     _thread_sharing = get_all_thread_sharing()
+    from app.helpers.self_post_marks import get_self_read_upto  # cmd_425
+    _self_upto = get_self_read_upto(actor_id)
     for t in calendar_dm_threads:
+        t["self_read_upto"] = _self_upto.get(str(t.get("thread_id"))) or ""
         t["title"] = _thread_titles.get(str(t.get("thread_id")))
         t["shared_task_ids"] = _thread_sharing.get(str(t.get("thread_id"))) or []
 

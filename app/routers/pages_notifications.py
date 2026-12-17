@@ -151,8 +151,13 @@ def get_notification_center(request: Request, actor_id: str = Depends(get_actor_
     thread_notifs = []
     try:
         if hasattr(client, "get_my_dm_threads"):
+            from app.helpers.self_post_marks import get_self_read_upto  # cmd_425
+            _self_upto = get_self_read_upto(actor_id)
             for t in (client.get_my_dm_threads(actor_user_id=actor_id) or []):
                 if not isinstance(t, dict):
+                    continue
+                # cmd_425: 自分の発信で進んだだけのスレッドは自分宛の未読通知にしない
+                if t.get("updated_at") and str(_self_upto.get(str(t.get("thread_id"))) or "") >= str(t.get("updated_at")):
                     continue
                 parts = t.get("participants") or []
                 is_shot = len(parts) > 2

@@ -13,6 +13,7 @@ from app.deps import get_actor_id, get_actor_project_role
 from app.helpers.task_status import NEW_TASK_STATUSES, OLD_TO_NEW_STATUS, COMPLETED_STATUSES, status_label
 from app.qc_delegation import is_qc_delegated
 from app.helpers.video_codec import looks_like_video, prepare_video_for_browser
+from app.helpers.self_post_marks import post_dm_as_self as _post_dm_as_self, get_self_read_upto as _get_self_read_upto  # cmd_425
 
 # 殿御命 2026-06-04 cmd_477: Web Push subscription store (簡易 file-based)
 _PUSH_STORE = _Path("/tmp/score_push_subs.json")
@@ -205,7 +206,7 @@ def _notify_thread(client, actor_id: str, participants: list[int], sender_cuid_i
             thread_resp = client.post_dm_thread(participant_ids=participants, task_id=task_id, actor_user_id=actor_id)
             thread_id = thread_resp.get("thread_id") or thread_resp.get("id")
         if thread_id and hasattr(client, "post_dm"):
-            client.post_dm(int(thread_id), body_text, actor_user_id=actor_id)
+            _post_dm_as_self(client, thread_id, body_text, actor_id)
             from app.routers.pages_notif_settings import get_user_prefs
             from app.routers.sse_notifications import push_sse_event
             payload = {"title": notif_title, "body": notif_body[:200], "url": url_path, "tag": f"{tag_prefix}-{thread_id}"}
@@ -1177,7 +1178,7 @@ async def post_asset_upload(
                 lines.append("")
                 lines.append(f"— {sender_name}")
                 body_text = "\n".join(lines)
-                client.post_dm(int(thread_id), body_text, actor_user_id=actor_id)
+                _post_dm_as_self(client, thread_id, body_text, actor_id)
                 # 殿御命 2026-06-04 cmd_478: D 案 — user 設定で Push / SSE 振り分け配信
                 from app.routers.pages_notif_settings import get_user_prefs
                 from app.routers.sse_notifications import push_sse_event
@@ -1514,7 +1515,7 @@ def post_dm(
     bd = (body.get("body") or "").strip()
     if not tid or not bd:
         raise HTTPException(status_code=400, detail="thread_id and body required")
-    result = client.post_dm(int(tid), bd, actor_user_id=actor_id) if hasattr(client, "post_dm") else {"ok": False, "reason": "client method not implemented"}
+    result = _post_dm_as_self(client, tid, bd, actor_id) if hasattr(client, "post_dm") else {"ok": False, "reason": "client method not implemented"}
     return JSONResponse(content=result, headers={"X-Actor-User-Id": actor_id})
 
 
@@ -1809,7 +1810,7 @@ async def post_qc_notify_existing(request: Request, actor_id: str = Depends(get_
     # thread_id は必ず確定するが、post_dm_thread 側の失敗等で None が返る場合も
     # int(None) の TypeError を起こさぬようここでも確かめる。
     if thread_id and hasattr(client, "post_dm"):
-        client.post_dm(int(thread_id), body_text, actor_user_id=actor_id)
+        _post_dm_as_self(client, thread_id, body_text, actor_id)
 
     # push + SSE 配信
     from app.routers.pages_notif_settings import get_user_prefs
@@ -2241,6 +2242,7 @@ def get_dm_threads_meta(actor_id: str = Depends(get_actor_id)):
     except Exception:
         _sharing = {}
         _titles = {}
+    _self_upto = _get_self_read_upto(actor_id)  # cmd_425: 自分が発信した直後の updated_at(赤丸の既読下限)
     if hasattr(client, "get_my_dm_threads"):
         try:
             raw = client.get_my_dm_threads(actor_user_id=actor_id) or []
@@ -2250,6 +2252,7 @@ def get_dm_threads_meta(actor_id: str = Depends(get_actor_id)):
                     threads.append({
                         "thread_id": _tid,
                         "updated_at": t.get("updated_at") or "",
+                        "self_read_upto": _self_upto.get(str(_tid)) or "",
                         "shared_task_ids": _sharing.get(str(_tid)) or [],
                         "title": _titles.get(str(_tid)) or "",
                     })

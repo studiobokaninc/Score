@@ -127,7 +127,8 @@ function closeLanguageModalSidemenu() { document.getElementById('language-modal-
       const threads = data.threads || [];
       let unread = 0;
       for (const t of threads) {
-        const lastRead = localStorage.getItem('score_dm_read_' + t.thread_id) || '';
+        // cmd_425: 自分の発信で進んだ updated_at は未読にしない(self_read_upto は Score が発信時に控えた既読下限)
+        const lastRead = [localStorage.getItem('score_dm_read_' + t.thread_id) || '', t.self_read_upto || ''].reduce((a, b) => (a > b ? a : b));
         if (lastRead < (t.updated_at || '')) unread++;
       }
       const dot = document.getElementById('sidemenu-msg-unread-dot');

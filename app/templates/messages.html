@@ -956,15 +956,16 @@ function _renderDmBody(text) {
 // 殿御命 2026-06-04: SHOT + DM の未読を 個別計算 (tab 毎 + 合計)
 function _recalcDmUnread() {
   const shotMeta = [
-    {% for t in shot_group_threads %}{ id: '{{ t.thread_id }}', updated: '{{ t.updated_at or "" }}' },{% endfor %}
+    {% for t in shot_group_threads %}{ id: '{{ t.thread_id }}', updated: '{{ t.updated_at or "" }}', selfUpto: '{{ t.self_read_upto or "" }}' },{% endfor %}
   ];
   const dmMeta = [
-    {% for t in dm_oneonone_threads %}{ id: '{{ t.thread_id }}', updated: '{{ t.updated_at or "" }}' },{% endfor %}
+    {% for t in dm_oneonone_threads %}{ id: '{{ t.thread_id }}', updated: '{{ t.updated_at or "" }}', selfUpto: '{{ t.self_read_upto or "" }}' },{% endfor %}
   ];
   function _countAndDecorate(meta) {
     let unread = 0;
     for (const tm of meta) {
-      const lastRead = localStorage.getItem('score_dm_read_' + tm.id) || '';
+      // cmd_425: 自分の発信で進んだ updated_at は未読にしない
+      const lastRead = [localStorage.getItem('score_dm_read_' + tm.id) || '', tm.selfUpto || ''].reduce((a, b) => (a > b ? a : b));
       const isUnread = lastRead < tm.updated;
       if (isUnread) unread++;
       const rowEl = document.querySelector(`[data-real-thread-row="${tm.id}"]`);
