@@ -83,13 +83,19 @@ class FakeCal:
         self.add_resp = {"added": True} if add_resp is None else add_resp
         self.participants = set()
         self.reads = 0
+        self.read_actors = []   # cmd_420: 各読みの actor_user_id(None=管理者 JWT のみの再試行)
         self.adds = []
         self.created = []
 
     def get_dm_thread_messages(self, thread_id, actor_user_id=None):
         self.reads += 1
+        self.read_actors.append(actor_user_id)
         if self.read_exc is not None:
             raise self.read_exc
+        if actor_user_id is None:
+            # cmd_420: 管理者 JWT のみの読み。本ファイルの偽 Calendar は参加者外の管理者も 403(再試行は救わぬ)。
+            # 成功側の再試行は test_cmd420_admin_thread_read.py が担う(重複させぬ)。
+            raise _status_err(403)
         if int(actor_user_id) not in self.participants:
             raise _status_err(403)
         return [{"id": 1, "body": "hello"}]
@@ -226,7 +232,9 @@ class TestSelfHeal:
                              siblings=[{"assigned_to": 98}])
         r = _get(bff)
         assert r.status_code == 403 and "参加者ではない可能性" in r.json()["detail"]
-        assert bff.h["c"].adds == [] and bff.h["c"].reads == 1
+        # cmd_420: 1 回目=actor 付き 403・2 回目=管理者の再試行(actor 無し・読むだけ)も 403。書込なし。
+        assert bff.h["c"].adds == [] and bff.h["c"].reads == 2
+        assert bff.h["c"].read_actors == [str(ME), None]
         assert "not_stakeholder" in capsys.readouterr().err
 
     def test_e_unverifiable_task_is_not_stakeholder(self, bff, db):
@@ -258,7 +266,9 @@ class TestSelfHeal:
         detail = r.json()["detail"]
         assert detail.startswith("参加者への自動追加に失敗しました") and reason_part in detail
         assert r.status_code == {403: 403, 500: 502, 404: 404}[code]
-        assert bff.h["c"].reads == 1 and len(bff.h["c"].adds) == 1
+        # cmd_420: 追加失敗後に管理者の再試行(actor 無し)が 1 回走る。追加の試みは 1 回のみ(再試行は書かぬ)。
+        assert bff.h["c"].reads == 2 and len(bff.h["c"].adds) == 1
+        assert bff.h["c"].read_actors == [str(ME), None]
         err = capsys.readouterr().err
         assert "self_heal=add_failed" in err and f"calendar_status={code}" in err and _SECRET_MARK not in err
         assert _SECRET_MARK not in r.text
