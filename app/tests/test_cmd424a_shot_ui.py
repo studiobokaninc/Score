@@ -34,6 +34,9 @@ def _headers() -> dict:
 @pytest.fixture(autouse=True)
 def _secret(monkeypatch, tmp_path):
     monkeypatch.setenv("JWT_SECRET", _SECRET)
+    # 接続先を試験自身が塞ぐ（実 Calendar へ向かう穴を作らぬ）
+    monkeypatch.setenv("CALENDAR_API_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("CALENDAR_MOCK", "0")
     monkeypatch.setattr(retake_store, "REFS_ROOT", tmp_path)
     monkeypatch.setattr(retake_store, "LEGACY_ROOT", tmp_path / "_no_legacy")
 
