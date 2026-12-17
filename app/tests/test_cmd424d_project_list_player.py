@@ -31,6 +31,8 @@ def _auth_headers() -> dict:
 def patch_env(monkeypatch):
     monkeypatch.setenv("JWT_SECRET", _SECRET)
     monkeypatch.setenv("CALENDAR_MOCK", "0")
+    # 接続先を試験自身が塞ぐ(未定のまま既定の本番 Calendar へ出ぬよう、到達不能な口へ向ける)
+    monkeypatch.setenv("CALENDAR_API_BASE_URL", "http://127.0.0.1:9")
 
 
 @pytest.fixture()
