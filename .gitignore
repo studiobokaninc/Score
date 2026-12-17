@@ -39,5 +39,8 @@ retake_refs/
 # task_threads 衝突スキップの可視化ログ (cmd_279丁・QC279D-1(二)・実行時生成)
 app/data/task_thread_collision_log.jsonl
 
+# 発信者の控え (cmd_425・稼働機の実行時データ・commit/push 対象外)
+app/data/self_post_marks.json
+
 # 検証用スクショ (殿 login テスト等)
 tutorial/test_*.png
