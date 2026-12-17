@@ -152,7 +152,15 @@
     } %}
     {% set _proj_hue = (project_palette.key if project_palette and project_palette.key else _PROJECT_HUES[(project_id|int) % (_PROJECT_HUES|length)]) %}
     {% set _seq_hues = _NEARBY_HUES.get(_proj_hue, [_proj_hue, _proj_hue, _proj_hue, _proj_hue]) %}
-    <div class="flex flex-col gap-3">
+    {# cmd_424④: リスト表示は左半分=リスト・右半分=最新アセットのプレーヤー(lg 以上)。狭い幅は縦積み(プレーヤーが先) #}
+    <div id="pd-split" class="flex flex-col lg:flex-row gap-4 items-start">
+    <aside id="pd-player-panel" class="order-first lg:order-last w-full lg:w-1/2 lg:sticky lg:top-0 bg-white/40 backdrop-blur-xl border border-white/60 rounded-2xl shadow-md p-3">
+      <p class="text-xs font-bold text-slate-600 mb-2">▶ 最新アセット <span id="pd-player-title" class="text-indigo-600" translate="no"></span></p>
+      <div id="pd-player" class="bg-slate-900 rounded-xl overflow-hidden flex items-center justify-center min-h-[10rem] lg:min-h-[16rem] text-center">
+        <p id="pd-player-msg" class="text-xs text-slate-300 p-4">カットを開くと、そのカットの最新アセットがここに出ます</p>
+      </div>
+    </aside>
+    <div id="pd-list" class="flex flex-col gap-3 w-full lg:w-1/2 min-w-0">
       {% for sg in seq_groups %}
       {% set _is_pm = '📋' in (sg.seq_code or '') %}
       {% set _seq_idx = loop.index %}
@@ -188,7 +196,7 @@
                 {% endif %}
                 <a href="/shot/{{ shot.id }}?project_id={{ project_id }}" class="text-xs text-indigo-500 hover:text-indigo-700 ml-2" onclick="event.stopPropagation()">→</a>
               </button>
-              <div id="shot-tasks-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" data-acc-panel="shot-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" class="hidden ml-6 mr-2 mb-2 space-y-1">
+              <div id="shot-tasks-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" data-acc-panel="shot-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" data-shot-id="{{ shot.id if shot.id else '' }}" data-shot-code="{{ shot.shot_code }}" class="hidden ml-6 mr-2 mb-2 space-y-1">
                 {% if shot.tasks %}
                 {% for tk in shot.tasks %}
                 {% set _icon = '🎨' if tk.type == 'Composite' else ('💡' if tk.type in ('Lighting','Look','lighting') else ('🖼️' if tk.type == 'MattePaint' else ('✨' if tk.type in ('FX','fx') else ('📐' if tk.type == 'layout' else '🎬')))) %}
@@ -223,6 +231,7 @@
         </div>
       </div>
       {% endfor %}
+    </div>
     </div>
     {% else %}
     <div class="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center">
@@ -346,6 +355,54 @@
       if (!content) return;
       content.classList.toggle('hidden');
       if (arrow) arrow.classList.toggle('rotate-90');
+      // cmd_424④: 開いた時だけ、そのカットの最新アセットを右のプレーヤーへ(閉じる時・全部展開では触れぬ)
+      if (!content.classList.contains('hidden')) showShotLatestAsset(content);
+    }
+    var _pdAssetToken = 0;
+    function _pdPlayerMsg(text) {
+      var box = document.getElementById('pd-player');
+      if (!box) return;
+      box.textContent = '';
+      var p = document.createElement('p');
+      p.id = 'pd-player-msg';
+      p.className = 'text-xs text-slate-300 p-4';
+      p.textContent = text;
+      box.appendChild(p);
+    }
+    function showShotLatestAsset(panel) {
+      var box = document.getElementById('pd-player');
+      if (!box || !panel) return;
+      var shotId = panel.getAttribute('data-shot-id');
+      var code = panel.getAttribute('data-shot-code') || '';
+      var title = document.getElementById('pd-player-title');
+      if (title) title.textContent = code ? '— ' + code : '';
+      if (!shotId) { _pdPlayerMsg('このカットにはアセットがありません(SHOT 紐付けなし)'); return; }
+      var token = ++_pdAssetToken;
+      _pdPlayerMsg('読込中...');
+      fetch('/project_detail/{{ project_id }}/shot/' + encodeURIComponent(shotId) + '/latest_asset', { credentials: 'include' })
+        .then(function (r) { return r.ok ? r.json() : { found: false }; })
+        .then(function (d) {
+          if (token !== _pdAssetToken) return;  // 後から開いたカットを優先
+          if (!d || !d.found) { _pdPlayerMsg('このカットにはまだアセットがありません'); return; }
+          box.textContent = '';
+          var el;
+          if (d.kind === 'image') {
+            el = document.createElement('img');
+            el.src = d.url; el.alt = d.name || '';
+            el.className = 'max-w-full max-h-[60vh] object-contain';
+          } else if (d.kind === 'video') {
+            el = document.createElement('video');
+            el.src = d.url; el.controls = true; el.loop = true;
+            el.className = 'max-w-full max-h-[60vh]';
+          } else {
+            el = document.createElement('p');
+            el.className = 'text-xs text-slate-300 p-4';
+            el.textContent = (d.name || 'ファイル') + ' はここでは表示できません';
+          }
+          el.id = 'pd-player-media';
+          box.appendChild(el);
+        })
+        .catch(function () { if (token === _pdAssetToken) _pdPlayerMsg('アセットを読み込めませんでした'); });
     }
     // 全部展開 / 全部収納: 開閉は hidden クラスと矢印の rotate-90 の二つだけが状態(保存機構なし)ゆえ、
     // 全パネルを data-acc-panel で拾い、対の矢印 (data-acc-arrow) と揃えて設定する。

@@ -217,6 +217,58 @@ def _build_seq_groups(client, project_id: int, actor_id: str, all_proj_tasks: li
     return seq_groups_list
 
 
+_IMAGE_EXTS = ("png", "jpg", "jpeg", "webp", "gif")
+_VIDEO_EXTS = ("mp4", "webm", "m4v", "mov")
+
+
+def _asset_basename(asset: dict) -> str:
+    return str(asset.get("file_path") or "").replace("\\", "/").split("/")[-1]
+
+
+def _latest_asset(assets: list):
+    """Calendar の asset 一覧から最新の 1 件(作成日時 → version → id の順で比べる)。無ければ None。"""
+    rows = [a for a in (assets or []) if isinstance(a, dict) and _asset_basename(a)]
+    if not rows:
+        return None
+    return max(rows, key=lambda a: (str(a.get("created_at") or ""), str(a.get("version") or ""), int(a.get("id") or 0)))
+
+
+@router.get("/project_detail/{project_id}/shot/{shot_id}/latest_asset")
+def get_shot_latest_asset(project_id: int, shot_id: int, actor_id: str = Depends(get_actor_id)):
+    """cmd_424④: リスト右のプレーヤー用。カット(shot)の最新アセットを返す(読み取りのみ・Calendar へは GET だけ)。
+
+    関所: get_shot_detail(member 限定応答)が空/例外なら見せず、別案件の shot なら見せない。
+    再生 URL は QC ビューアーと同じ配信路(Calendar の static/assets・demo は /static/assets)。
+    """
+    client = get_calendar_client()
+    try:
+        shot = client.get_shot_detail(shot_id, actor_user_id=actor_id) or {}
+    except Exception:
+        shot = {}
+    if not shot:
+        return {"found": False}
+    shot_pid = shot.get("project_id")
+    if shot_pid is not None and int(shot_pid) != int(project_id):
+        return {"found": False}
+    assets = list(shot.get("asset_list") or [])
+    if not assets:
+        try:
+            assets = client.get_assets_by_shot(shot_id, actor_user_id=actor_id) or []
+        except Exception:
+            assets = []
+    latest = _latest_asset(assets)
+    if latest is None:
+        return {"found": False}
+    bn = _asset_basename(latest)
+    ext = bn.lower().rsplit(".", 1)[-1] if "." in bn else ""
+    kind = "image" if ext in _IMAGE_EXTS else ("video" if ext in _VIDEO_EXTS else "other")
+    if os.getenv("CALENDAR_MOCK", "0") == "1" or "sample_" in bn:
+        url = f"/static/assets/{quote(bn)}"
+    else:
+        url = f"http://192.168.44.253:8001/static/assets/{quote(bn)}"
+    return {"found": True, "kind": kind, "url": url, "name": bn, "version": latest.get("version"), "asset_id": latest.get("id")}
+
+
 def _overall_progress_pct(all_proj_tasks: list) -> int:
     """案件全体の進捗 %。画面(get_project_detail)と同じ式: 納品(deliver)件数 ÷ 全タスク件数、小数切り捨て。"""
     total = len(all_proj_tasks)
