@@ -15,9 +15,18 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
     <nav class="flex items-center gap-2 text-sm text-slate-500 mb-2">
       <a href="/projects" class="hover:text-purple-600">プロジェクト</a>
       <span class="mx-1">›</span>
+      {# cmd_424①: 案件名・シーケンス名をリンクに(案件のページへ。シーケンスは ?seq= で寄せ先を示す) #}
+      {% if project_id %}
+      <a id="bc-project" href="/project_detail/{{ project_id }}" class="hover:text-purple-600" translate="no">{{ proj_name or '-' }}</a>
+      {% else %}
       <span translate="no">{{ proj_name or '-' }}</span>
+      {% endif %}
       <span class="mx-1">›</span>
+      {% if project_id and seq_code %}
+      <a id="bc-seq" href="/project_detail/{{ project_id }}?seq={{ seq_code|urlencode }}" class="hover:text-purple-600" translate="no">{{ seq_code }}</a>
+      {% else %}
       <span translate="no">{{ seq_code or '-' }}</span>
+      {% endif %}
       <span class="mx-1">›</span>
       <a href="/shot/{{ shot_id }}{{ '?project_id=' ~ project_id if project_id else '' }}" class="hover:text-purple-600" translate="no">{{ shot_code or ('SHOT_' + (shot_id|string)) }}</a>
       <span class="mx-1">›</span>

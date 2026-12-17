@@ -265,8 +265,21 @@
 
       <!-- メタデータカード -->
       <div class="bg-white/40 backdrop-blur-xl border border-white/60 rounded-3xl shadow-xl p-6">
-        <div class="aspect-video rounded-2xl mb-6 bg-gradient-to-br from-amber-200 via-rose-300 to-orange-400 relative overflow-hidden flex items-end p-4">
-          <div class="flex items-center gap-3">
+        {# cmd_424③: 見出しの背景 = そのカットの最新の動画の最初のコマ。動画が無ければ従来のグラデのまま。
+           サムネ生成の既存路は無いため <video preload=metadata> + #t=0.1 の画面側方式(Calendar へ書込みなし)。
+           読めぬ時(onerror)は動画を隠してグラデへ戻る。文字は暗い被せ(bg-black/35)で読める様に保つ。 #}
+        {% if header_video_asset %}
+        {% set _hv_bn = (header_video_asset.file_path or '').split('/')[-1] %}
+        {% set _hv_url = ('/static/assets/' ~ _hv_bn) if (demo_mode or 'sample_' in _hv_bn) else ('http://192.168.44.253:8001/static/assets/' ~ _hv_bn) %}
+        {% endif %}
+        <div id="shot-info-header" class="aspect-video rounded-2xl mb-6 bg-gradient-to-br from-amber-200 via-rose-300 to-orange-400 relative overflow-hidden flex items-end p-4">
+          {% if header_video_asset %}
+          <video id="shot-info-thumb" src="{{ _hv_url }}#t=0.1" muted preload="metadata" playsinline tabindex="-1"
+                 class="absolute inset-0 w-full h-full object-cover pointer-events-none"
+                 onerror="this.style.display='none';var o=document.getElementById('shot-info-overlay');if(o)o.style.display='none';"></video>
+          <div id="shot-info-overlay" class="absolute inset-0 bg-black/35 pointer-events-none"></div>
+          {% endif %}
+          <div class="flex items-center gap-3 relative z-10">
             <span class="text-white text-lg font-black bg-black/30 rounded-xl px-4 py-2" translate="no">{{ shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) }}</span>
             {# cmd_075: shot.status は Calendar 不変4値 (retake は shot に付かないため削除) #}
             {% set _ss = (shot.status | lower) if shot else 'in_progress' %}

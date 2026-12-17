@@ -129,6 +129,28 @@ def get_shot_detail(
 
     # 殿御命 2026-06-08: asset_list を context に追加 + tasks 各 task に latest_asset attach
     asset_list = list((shot_detail_raw.get("asset_list", []) or [])) if isinstance(shot_detail_raw, dict) else []
+    # cmd_424②: アセット履歴は「最新が先頭・最古が最後」。Calendar は古い順で返すため
+    # ここ(サーバ側)で 作成日時の降順 → 同時刻は id 降順 に並べ直す。
+    # 画面の 提出済成果物/アセット履歴 は同じ asset_list を回すので両方が揃う。
+    # latest_by_task は version 比較で最新を決めるため並びに依らず不変。
+    def _asset_sort_key(a):
+        if not isinstance(a, dict):
+            return ("", 0)
+        try:
+            _id = int(a.get("id") or 0)
+        except (TypeError, ValueError):
+            _id = 0
+        return (str(a.get("created_at") or ""), _id)
+    asset_list.sort(key=_asset_sort_key, reverse=True)
+    # cmd_424③: ショット情報見出しの背景に使う「そのカットの最新の動画」(無ければ None=従来のグラデ)
+    _VIDEO_EXTS = ("mp4", "mov", "webm", "m4v")
+    header_video_asset = next(
+        (a for a in asset_list
+         if isinstance(a, dict)
+         and (a.get("file_path") or "").rsplit(".", 1)[-1].lower() in _VIDEO_EXTS
+         and "." in (a.get("file_path") or "")),
+        None,
+    )
     latest_by_task = {}
     for a in asset_list:
         if isinstance(a, dict):
@@ -162,6 +184,7 @@ def get_shot_detail(
             "isolated_task": False,
             "shot_detail_raw": shot_detail_raw,
             "asset_list": asset_list,
+            "header_video_asset": header_video_asset,
             "latest_by_task": latest_by_task,
             "project_members": project_members,
             "user_name_map": user_name_map,
