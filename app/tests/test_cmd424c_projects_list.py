@@ -85,6 +85,13 @@ def test_detail_link_still_present(client):
     assert 'href="/project_detail/73"' in html
 
 
+def test_detail_button_sits_in_header_right_where_arrow_was(client):
+    card = _card(_get(client), "Ramps")
+    assert card.count('href="/project_detail/33"') == 1
+    assert card.index("data-project-open") < card.index("data-project-body")
+    assert card.index('href="/project_detail/33"') < card.index("data-project-body")
+
+
 def test_meetings_closed_by_default_with_count_button(client):
     card = _card(_get(client), "Ramps")
     assert "議事録 2件" in card
