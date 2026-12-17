@@ -49,6 +49,10 @@ def _png_bytes(w=4, h=4) -> bytes:
 @pytest.fixture(autouse=True)
 def _env(monkeypatch, tmp_path):
     monkeypatch.setenv("JWT_SECRET", _SECRET)
+    # 接続先を自ら塞ぐ: get_calendar_client() は CalendarClient() を要求ごとに作り、接続先を
+    # CALENDAR_API_BASE_URL から読む(未設定だと既定の実 Calendar)。bff_write 側は偽物に差し替えるが、
+    # deps.py の経路(app.adapters.calendar_factory.get_calendar_client)は差し替えぬため、ここで塞ぐ。
+    monkeypatch.setenv("CALENDAR_API_BASE_URL", "http://127.0.0.1:9")
     monkeypatch.delenv(retake_store.SCHEMA_ENV, raising=False)
     monkeypatch.setattr(retake_store, "REFS_ROOT", tmp_path / "retake_refs")
     monkeypatch.setattr(retake_store, "LEGACY_ROOT", tmp_path / "legacy_none")
@@ -69,13 +73,13 @@ def client():
     app.dependency_overrides.clear()
 
 
-def _cal():
+def _cal(director=True):
     m = MagicMock()
     m.get_shot_detail.return_value = {"shotID": "SH010", "seqID": "SEQ01", "project_id": 33}
     m.get_task.return_value = {"project_id": 33}
     m.get_tasks.return_value = []
     m.get_project.return_value = {"name": "Score検証"}
-    m.get_project_roles.return_value = {"director": int(_ACTOR)}
+    m.get_project_roles.return_value = {"director": int(_ACTOR)} if director else {"pm": 3, "director": 7, "lead": 9}
     m.get_me.return_value = None
     m.post_dm_thread.return_value = {"thread_id": 900}
     m.post_dm.return_value = {}
@@ -183,6 +187,13 @@ class TestV2Body:
         body = cal.post_retakes.call_args[0][0]
         assert body["shot_id"] == 0 and body["task_id"] == 123
 
+    def test_legacy_save_failure_wording_keeps_space(self):
+        # 旧方式の文言は一字も変えぬ: 『失敗しました: 』(コロンの後に空白)
+        from pathlib import Path
+        src = (Path(__file__).parent.parent / "routers" / "bff_write.py").read_text(encoding="utf-8")
+        assert "控えの保存に失敗しました: {type(_e).__name__}" in src
+        assert "控えの保存に失敗しました:{type" not in src
+
     def test_json_path_also_v2(self, client, v2):
         cal = _cal()
         with patch("app.routers.bff_write.get_calendar_client", return_value=cal):
@@ -214,6 +225,20 @@ class TestClientRequestId:
         cal = _cal()
         r = _post(client, cal, _form(client_request_id=bad))
         assert r.status_code == 400 and r.json()["ok"] is False
+        cal.post_retakes.assert_not_called()
+        assert _saved_dirs() == []
+
+    def test_malformed_key_is_403_first_when_not_authorized(self, client, v2, monkeypatch):
+        # R5: 契約の順は 権限(403)→入力(400)。権限の無い者には形式の不正より先に 403 を返す。
+        # 役職の解決は環境(CALENDAR_MOCK)で結果が変わるため、検査を 403 に固定して『順』だけを見る。
+        from fastapi import HTTPException
+
+        def _deny(*a, **k):
+            raise HTTPException(status_code=403, detail="no")
+        monkeypatch.setattr("app.routers.bff_write._require_qc_judge_authority", _deny)
+        cal = _cal()
+        r = _post(client, cal, _form(client_request_id="short"))
+        assert r.status_code == 403
         cal.post_retakes.assert_not_called()
         assert _saved_dirs() == []
 
@@ -255,6 +280,8 @@ class TestConflict409:
         j = r.json()
         assert r.status_code == 409 and j["ok"] is False and j["stage"] == "calendar_conflict"
         assert "内容の違う発令" in j["detail"] and "idempotency conflict" in j["detail"]
+        # R3: 前の内容の発令が Calendar に残る事と、不要なら Calendar 側で閉じる事を殿向けに添える
+        assert "前の内容の発令が Calendar に残っております。不要なら Calendar 側で閉じてください" in j["detail"]
         assert j["renew_client_request_id"] is True
         # 戻すべき物を作らぬ: qc_fb も DM も走らず、今回作った控えは後始末
         cal.patch_task.assert_not_called()
@@ -269,6 +296,33 @@ class TestConflict409:
         r = _post(client, cal, _form(direction="中身を変えた"))
         assert r.status_code == 409
         assert len(_saved_dirs()) == 1   # 前の送信が届いていたかもしれぬ控えは消さぬ
+
+    def test_409_on_reused_dir_marks_rejected_and_keeps_first_sent(self, client, v2):
+        # R2: 応答なし→内容を直して同じ鍵で再送→409。控えは新内容に書き直されるが、Calendar の行は
+        # 最初の内容のまま。食い違いを『拒まれた』印と最初に送った内容の控えで残す。
+        import json
+        cal = _cal()
+        cal.post_retakes.side_effect = [httpx.ReadTimeout("slow"), _err(409, "idempotency conflict")]
+        _post(client, cal, _form())
+        d = _saved_dirs()[0]
+        assert "calendar_rejected" not in json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        r = _post(client, cal, _form(direction="中身を変えた"))
+        assert r.status_code == 409 and "mark_error" not in r.json()
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        assert meta["direction"] == "中身を変えた"
+        assert meta["calendar_rejected"]["status"] == 409
+        first = json.loads((d / "meta.first_sent.json").read_text(encoding="utf-8"))
+        assert first["direction"] == "色味調整" and "calendar_rejected" not in first
+
+    def test_after_409_same_key_success_clears_rejected_mark(self, client, v2):
+        import json
+        cal = _cal()
+        cal.post_retakes.side_effect = [httpx.ReadTimeout("slow"), _err(409), {"ok": True}]
+        _post(client, cal, _form())
+        _post(client, cal, _form(direction="変えた"))
+        assert _post(client, cal, _form(direction="変えた")).status_code == 200
+        meta = json.loads((_saved_dirs()[0] / "meta.json").read_text(encoding="utf-8"))
+        assert "calendar_rejected" not in meta
 
     def test_409_then_new_key_goes_through(self, client, v2):
         cal = _cal()

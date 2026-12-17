@@ -277,18 +277,21 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     # 画面を開いた時に作られ、再送でも同じ値。無ければ(古い画面)サーバーで作る=その場合の再送は別の鍵。
     _v2 = _rs.schema_is_v2()
     _crid = None
+    _crid_bad = False
     _raw_crid = body.pop("client_request_id", None)   # 旧方式では Calendar へ流さぬ(未知キーになる)
     if _v2:
         if _raw_crid not in (None, ""):
             _crid = _rs.normalize_client_request_id(_raw_crid)
-            if _crid is None:
-                return JSONResponse(content={"ok": False, "stage": "validate", "detail": "発令番号(client_request_id)の形式が不正です。画面を開き直してください"}, status_code=400)
+            _crid_bad = _crid is None   # 返すのは権限検査(403)の後(契約: 権限→入力)
         else:
             _crid = _rs.new_client_request_id()
 
     # cmd_141: Retake(差戻し)発行は判定権限アクター限定 (既存 UI ゲートの server 側実装)
     # cmd_419: 保存より前に検査する(403 の時は何も残さぬ)。
     _require_qc_judge_authority(actor_id, task_id=task_id, shot_id=shot_id)
+
+    if _crid_bad:
+        return JSONResponse(content={"ok": False, "stage": "validate", "detail": "発令番号(client_request_id)の形式が不正です。画面を開き直してください"}, status_code=400)
 
     # cmd_419: 入力検証(保存前)。shot_id は Calendar の必須整数。ペイントは上限・形式を検査。
     if shot_id is None:
@@ -370,6 +373,8 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
         except Exception as _e:
             return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存先を作れませんでした: {type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
         saved = {"img": [], "video": [], "doc": []}
+        if _reused_dir:   # 書き直す前に、最初に送った内容の控えを一度だけ残す(R2)
+            _rs.keep_first_sent_meta(ref_dir)
         try:
             for kind, fn, content in upload_items:
                 try:
@@ -412,7 +417,7 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
         except Exception as _e:
             if not _reused_dir:
                 _cleanup_retake_dir(ref_dir)
-            return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存に失敗しました:{type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
+            return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存に失敗しました: {type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
 
     cal_body = _rs.build_calendar_body_v2(body, paints, _crid) if _v2 else _rs.build_calendar_body(body, paints)
     try:
@@ -433,6 +438,10 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
             _c409 = {"ok": False, "stage": "calendar_conflict", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id, "renew_client_request_id": True}
             if _cerr:
                 _c409["cleanup_error"] = _cerr
+            if _reused_dir and ref_dir is not None:   # R2: 控えは新内容・Calendar の行は前の内容 → 印を残す
+                _merr = _rs.mark_calendar_rejected(ref_dir, 409, getattr(getattr(_e, "response", None), "text", "") or "")
+                if _merr:
+                    _c409["mark_error"] = _merr
             return JSONResponse(content=_c409, status_code=409)
         cleanup_err = _cleanup_retake_dir(ref_dir) if (ref_dir is not None and not _reused_dir) else None
         content = {"ok": False, "stage": "calendar_post", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id}

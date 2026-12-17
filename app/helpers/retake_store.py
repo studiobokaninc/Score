@@ -229,7 +229,35 @@ def build_calendar_body_v2(body: dict, paints: list[dict | None] | None, client_
 
 
 CALENDAR_CONFLICT_DETAIL = ("同じ発令番号で、内容の違う発令がすでに Calendar にあります。"
-                            "内容を直して送り直した時に出ます。入力は残してあります。画面の指示どおり新しい発令として送り直してください")
+                            "内容を直して送り直した時に出ます。入力は残してあります。画面の指示どおり新しい発令として送り直してください。"
+                            "前の内容の発令が Calendar に残っております。不要なら Calendar 側で閉じてください")
+
+
+def mark_calendar_rejected(ref_dir, status: int, text: str = "") -> str | None:
+    """再利用した置き場の meta.json に『Calendar に拒まれた』印を足す(控えの内容と Calendar の行が
+    食い違う事を残す)。次の送信で meta.json は書き直されるので、印は直近が拒まれた時だけ残る。
+    失敗は握りつぶさず理由の文字列で返す。"""
+    try:
+        mp = Path(ref_dir) / "meta.json"
+        meta = _json.loads(mp.read_text(encoding="utf-8"))
+        meta["calendar_rejected"] = {"status": status, "detail": (text or "")[:200],
+                                     "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                     "note": "この控えの内容は Calendar に拒まれた。Calendar の行は前の送信の内容"}
+        mp.write_text(_json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        return None
+    except Exception as e:
+        return f"{type(e).__name__}: {str(e)[:120]}"
+
+
+def keep_first_sent_meta(ref_dir) -> None:
+    """再利用の置き場で meta.json を書き直す前に、最初に送った内容を meta.first_sent.json へ一度だけ残す。"""
+    try:
+        mp = Path(ref_dir) / "meta.json"
+        fp = Path(ref_dir) / "meta.first_sent.json"
+        if mp.is_file() and not fp.exists():
+            fp.write_text(mp.read_text(encoding="utf-8"), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def calendar_status(exc: Exception) -> int | None:
@@ -240,7 +268,7 @@ def calendar_status(exc: Exception) -> int | None:
 CALENDAR_UNKNOWN_DETAIL_V2 = ("Calendar の応答がありませんでした。発令が届いている事があります。"
                               "もう一度送っても同じ発令番号で送られるため、二重にはなりません")
 
-CALENDAR_UNKNOWN_DETAIL ="Calendar の応答がありませんでした。発令が届いている事があります。Calendar 側で確かめてから再送してください"
+CALENDAR_UNKNOWN_DETAIL = "Calendar の応答がありませんでした。発令が届いている事があります。Calendar 側で確かめてから再送してください"
 
 try:  # httpx は Calendar 呼出で既に必須依存
     import httpx as _httpx
