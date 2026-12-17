@@ -44,44 +44,45 @@
         <div class="{{ _pal.card_bg or 'bg-white/60' }} border-2 {{ _pal.card_border or 'border-white/60' }} rounded-2xl shadow-sm relative overflow-hidden" data-project-card>
           <span class="absolute left-0 top-0 bottom-0 w-1.5 {{ _pal.side_bar or 'bg-indigo-400' }}" aria-hidden="true"></span>
 
-          <!-- Header (always visible, clickable to toggle) -->
-          <button type="button"
-            class="w-full flex items-center justify-between gap-4 pl-6 pr-4 py-4 text-left"
-            onclick="toggleProjectCard(this)"
-            aria-expanded="false">
-            <div class="flex-1 min-w-0">
-              <h2 class="text-lg font-black {{ _pal.title or 'text-slate-800' }}" translate="no">{{ p.get('name', '-') }}</h2>
-              <p class="text-slate-600 text-sm mt-1">
-                <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold {{ _pal.badge_bg or 'bg-slate-100' }} {{ _pal.badge_text or 'text-slate-700' }}">{{ p.get('status', '-') }}</span>
-                / role: <span translate="no">{{ p.get('role', '-') }}</span>
-                {% if _meetings %}<span class="ml-2 text-[11px] text-amber-700 font-bold">📋 議事録 {{ _meetings|length }}件</span>{% endif %}
-              </p>
-            </div>
-            <span class="shrink-0 text-slate-500 text-xl transition-transform" data-project-arrow>▶</span>
-          </button>
+          <!-- Header (always visible) -->
+          <div class="pl-6 pr-4 pt-4 pb-2">
+            <h2 class="text-lg font-black {{ _pal.title or 'text-slate-800' }}" translate="no">{{ p.get('name', '-') }}</h2>
+            <p class="text-slate-600 text-sm mt-1">
+              <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold {{ _pal.badge_bg or 'bg-slate-100' }} {{ _pal.badge_text or 'text-slate-700' }}">{{ p.get('status', '-') }}</span>
+              / role: <span translate="no">{{ p.get('role', '-') }}</span>
+            </p>
+          </div>
 
-          <!-- Body (collapsible) -->
-          <div class="hidden px-6 pb-5 pt-0" data-project-body>
+          <!-- Body (always visible: description + open button + collapsible meeting list) -->
+          <div class="px-6 pb-5 pt-0" data-project-body>
+            {% if p.get('description') %}
+            <p class="text-xs text-slate-600 leading-relaxed mb-3 break-words" data-project-description>{{ p.get('description') }}</p>
+            {% endif %}
             <div class="flex flex-wrap gap-2 mb-4">
               <a href="/project_detail/{{ _pid }}" class="{{ _pal.button_bg or 'bg-indigo-600' }} text-white rounded-2xl px-4 py-2 text-sm font-black {{ _pal.button_hover or 'hover:bg-indigo-700' }} transition-colors">
                 詳細を見る →
               </a>
             </div>
-            {% if p.get('description') %}
-            <p class="text-xs text-slate-600 leading-relaxed mb-4">{{ p.get('description') }}</p>
-            {% endif %}
 
-            {# 議事録ダイジェストリスト — クリックで詳細モーダル #}
+            {# 議事録ダイジェストリスト — 件数ボタンで開閉(既定は閉)・各行クリックで詳細モーダル #}
             {% if _meetings %}
-            <div class="bg-amber-50/60 border border-amber-100 rounded-2xl p-3">
-              <p class="text-xs font-black text-amber-700 mb-2">📋 議事録 ({{ _meetings|length }} 件) — クリックで詳細</p>
-              <ul class="space-y-2">
+            <div class="bg-amber-50/60 border border-amber-100 rounded-2xl p-3" data-meetings-box>
+              <button type="button"
+                class="w-full flex items-center justify-between gap-2 text-left text-xs font-black text-amber-700"
+                onclick="toggleMeetingList(this)"
+                aria-expanded="false"
+                aria-controls="meeting-list-{{ _pid }}"
+                data-meetings-toggle>
+                <span>📋 議事録 {{ _meetings|length }}件</span>
+                <span class="shrink-0 text-base transition-transform" data-meetings-arrow aria-hidden="true">▶</span>
+              </button>
+              <ul id="meeting-list-{{ _pid }}" class="hidden space-y-2 mt-2" data-meetings-list>
                 {% for m in _meetings %}
                 <li>
                   <button type="button" onclick="openMeetingModal({{ m.id or 0 }})"
                     class="w-full text-left bg-white/70 hover:bg-white border border-amber-100 hover:border-amber-300 rounded-xl px-3 py-2 transition-colors">
                     <div class="flex items-center justify-between gap-2 mb-1">
-                      <p class="text-sm font-bold text-slate-800">{{ m.title or '(無題)' }}</p>
+                      <p class="text-sm font-bold text-slate-800 min-w-0 break-words">{{ m.title or '(無題)' }}</p>
                       <span class="text-[10px] text-slate-400 shrink-0">{{ (m.date or '')[:10] }}</span>
                     </div>
                     <div class="flex flex-wrap gap-2 text-[10px]">
@@ -191,21 +192,15 @@
   </main>
 
   <script>
-    function toggleProjectCard(btn) {
-      const card = btn.closest('[data-project-card]');
-      if (!card) return;
-      const body = card.querySelector('[data-project-body]');
-      const arrow = card.querySelector('[data-project-arrow]');
+    function toggleMeetingList(btn) {
+      const box = btn.closest('[data-meetings-box]');
+      if (!box) return;
+      const list = box.querySelector('[data-meetings-list]');
+      const arrow = box.querySelector('[data-meetings-arrow]');
       const expanded = btn.getAttribute('aria-expanded') === 'true';
-      if (expanded) {
-        body.classList.add('hidden');
-        btn.setAttribute('aria-expanded', 'false');
-        if (arrow) arrow.style.transform = 'rotate(0deg)';
-      } else {
-        body.classList.remove('hidden');
-        btn.setAttribute('aria-expanded', 'true');
-        if (arrow) arrow.style.transform = 'rotate(90deg)';
-      }
+      if (list) list.classList.toggle('hidden', expanded);
+      btn.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+      if (arrow) arrow.style.transform = expanded ? 'rotate(0deg)' : 'rotate(90deg)';
     }
     function openMeetingModal(mid) {
       const m = document.getElementById('meeting-modal-' + mid);
