@@ -80,6 +80,35 @@ def test_fixed_bar_is_viewport_fixed_and_wraps(detail_html):
     assert any(c.startswith("max-w-") for c in classes)
 
 
+def test_fixed_bar_is_bottom_right_and_gap_small(detail_html):
+    classes, _ = _fixed_bar(detail_html)
+    assert "bottom-8" in classes and "right-8" in classes   # 右下の固定(帯にはしない)
+    assert "gap-1.5" in classes                               # 並びの間隔を 1 段下げた
+    assert "sticky" not in classes and "inset-x-0" not in classes
+
+
+def test_four_buttons_share_same_smaller_size(detail_html):
+    _, inner = _fixed_bar(detail_html)
+    tags = re.findall(r'<(?:button|a)\b[^>]*>', inner)
+    assert len(tags) == 4
+    sizes = set()
+    for t in tags:
+        cls = re.search(r'class="([^"]*)"', t).group(1).split()
+        size = tuple(c for c in cls if re.match(r'(px|py)-\d|text-(xs|sm|base|lg)$', c))
+        assert "px-4" in cls and "py-2" in cls and "text-sm" in cls
+        assert "px-5" not in cls and "py-3" not in cls          # 旧い大きさへ戻らぬ
+        sizes.add(size)
+    assert len(sizes) == 1                                       # 4 つとも同じ大きさ(ソートも揃う)
+
+
+def test_ids_and_onclick_kept(detail_html):
+    _, inner = _fixed_bar(detail_html)
+    assert 'id="pd-sort-btn"' in inner and 'onclick="pdSortButton()"' in inner
+    assert 'id="btn-expand-all"' in inner and 'onclick="setAllAccordions(true)"' in inner
+    assert 'id="btn-collapse-all"' in inner and 'onclick="setAllAccordions(false)"' in inner
+    assert 'id="btn-export-csv"' in inner and '/export.csv' in inner
+
+
 def test_order_sort_expand_collapse_csv(detail_html):
     _, inner = _fixed_bar(detail_html)
     ids = ['id="pd-sort-btn"', 'id="btn-expand-all"', 'id="btn-collapse-all"', 'id="btn-export-csv"']
