@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ project_name or 'Project' }} — Score</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+  /* cmd_432: カットリスト脇の動画プレイヤーの操作部(コントロールバー)の黒いグラデーション背景を透明に(cmd_422 リテイク画面と同じ扱い)。ボタン・シークバーはそのまま */
+  /* 背景が無い分、明るい絵の上でもボタン・シークバーが埋もれぬよう文字・アイコンへ細い影だけ付ける */
+  video::-webkit-media-controls-panel { background-image: none !important; background-color: transparent !important; filter: drop-shadow(0 0 2px rgba(0,0,0,.85)); }
+  video::-webkit-media-controls-enclosure { background-image: none !important; background-color: transparent !important; }
+  </style>
 </head>
 <body class="h-screen bg-gradient-to-br from-[#E0F2FE] via-[#F3E8FF] to-[#FCE7F3] flex overflow-hidden">
 {% if demo_mode %}

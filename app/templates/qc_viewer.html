@@ -3,6 +3,12 @@
 {% block title %}QC ビューア — Score{% endblock %}
 
 {% block content %}
+<style>
+/* cmd_432: QC 画面の動画プレイヤー(左右比較・サムネ含む全 video)の操作部の黒いグラデーション背景を透明に(cmd_422 リテイク画面と同じ扱い)。ボタン・シークバーはそのまま */
+/* 背景が無い分、明るい絵の上でもボタン・シークバーが埋もれぬよう文字・アイコンへ細い影だけ付ける */
+video::-webkit-media-controls-panel { background-image: none !important; background-color: transparent !important; filter: drop-shadow(0 0 2px rgba(0,0,0,.85)); }
+video::-webkit-media-controls-enclosure { background-image: none !important; background-color: transparent !important; }
+</style>
 {% if demo_mode %}
 <div style="background:#f39c12;color:#fff;text-align:center;padding:6px 12px;font-size:12px;font-weight:bold;position:sticky;top:0;z-index:9999;letter-spacing:0.05em;">
   ⚠️ DEMO DATA — 本番データではありません
