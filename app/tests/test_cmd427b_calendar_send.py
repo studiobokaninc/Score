@@ -418,8 +418,9 @@ def _strict_calendar(store=None):
         if att is not None and (not isinstance(att, list) or len(att) > 50
                                 or any(not isinstance(a, str) or len(a) > 1024 for a in att)):
             bad("attachments が不正です")
-        for old in ("markers", "comments", "direction", "due_date", "retake_id"):
-            if old in body and "timecodes" in body:
+        for canon, alias in (("overall_comment", "direction"), ("deadline", "due_date"),
+                             ("timecodes", "markers"), ("timecodes", "comments")):
+            if canon in body and alias in body:
                 bad("正名と旧名が同着しています")
         sig = (sid, body.get("task_id"), body.get("overall_comment"),
                tuple((t.get("timecode"), t.get("comment")) for t in body.get("timecodes") or []))
