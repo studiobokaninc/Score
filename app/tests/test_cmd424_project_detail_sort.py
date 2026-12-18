@@ -86,6 +86,7 @@ class TestButtonAndModal:
         # cmd_430: 『ソート』は固定の並び(全部展開・全部収納・CSV)の左端へ移った
         html = _open(client, monkeypatch)
         i_btn = html.index('id="pd-sort-btn"')
+        assert html.index('id="pd-fixed-actions"') < i_btn
         assert i_btn < html.index('id="btn-expand-all"')
         assert ">ソート</button>" in html
 
