@@ -765,6 +765,10 @@
               _setSubmitStatus('⚠️ ' + _escapeHtml(data.detail || '') + '(Calendar が受け取っていた場合、再送すると二重に発令される恐れがあります。入力はそのまま残してあります)', 'text-amber-600 font-bold');
             }
             btn.disabled = false; btn.textContent = orig;
+          } else if (data.stage === 'shot_required') {
+            // cmd_427b: ショットの無い task は Calendar へ送る前に止めた。理由を平明に出す(鍵は保つ・入力も残す)
+            _setSubmitStatus('❌ ' + _escapeHtml(data.detail || ''), 'text-rose-600 font-bold');
+            btn.disabled = false; btn.textContent = orig;
           } else if (data.stage === 'calendar_conflict' || data.renew_client_request_id) {
             // cmd_427b: 同じ発令番号で内容違い(409)。理由を平明に出し、次の送信は新しい鍵で(新規の発令として)
             _clientRequestId = null;

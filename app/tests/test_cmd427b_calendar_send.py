@@ -2,7 +2,8 @@
 
 - 既定(環境変数なし)は従来の旧キー併送のまま(切替は SCORE_CALENDAR_RETAKE_SCHEMA=v2)。
 - v2: Calendar のスキーマ名だけで送る/client_request_id は発令ごとに一意・再送で同値/
-  409 は殿向けの平明な理由/task_id は整数/source は score/assigned_to は送らぬ(Calendar の R12 が補う)。
+  409 は殿向けの平明な理由/task_id は整数/source は省く(Calendar は internal_qc か client_fb のみ・省けば internal_qc)/
+  shot の無い発令は送る前に止める/assigned_to は送らぬ(Calendar の R12 が補う)。
 Calendar は偽物(MagicMock)。実 Calendar へは出ぬ。
 """
 import io
@@ -147,7 +148,7 @@ class TestV2Body:
         assert body["overall_comment"] == "色味調整" and body["priority"] == "high"
         assert body["deadline"] == "2026-12-24"
         assert body["reference_url"] == "https://example.test/ref"
-        assert body["source"] == "score" and body["client_request_id"] == _CRID
+        assert "source" not in body and body["client_request_id"] == _CRID   # source は省く(Calendar が internal_qc にする)
         assert body["timecodes"] == [
             {"timecode": "00:01:00", "comment": "赤を弱く"},
             {"timecode": "00:02:00", "comment": "暗い"},
@@ -160,7 +161,7 @@ class TestV2Body:
         assert "assigned_to" not in body
         # 未知キーを足していない: 許す名の集合に収まる
         assert set(body) <= {"shot_id", "task_id", "overall_comment", "priority", "deadline", "timecodes",
-                             "reference_url", "source", "client_request_id"}
+                             "reference_url", "client_request_id"}
 
     def test_no_optional_keys_when_empty(self, client, v2):
         cal = _cal()
@@ -179,13 +180,45 @@ class TestV2Body:
         assert tcs[0]["paint_image"] == base64.b64encode(raw).decode() and tcs[0]["paint_mime"] == "image/png"
         assert "paint_image" not in tcs[1]
 
-    def test_shotless_task_keeps_shot_zero_with_integer_task(self, client, v2):
-        # 未裁定(Calendar 陣): shot の無い task の shot_id は現行の 0 を保つ。task_id は整数で添える。
+    def test_shotless_task_is_stopped_before_calendar_in_v2(self, client, v2):
+        # Calendar 陣 12/18: shot_id は実在の整数が必須で 0 は 422。送る前に止め、控えも残さぬ。
+        cal = _cal()
+        r = _post(client, cal, _form(shot_id="0", task_id="123"))
+        j = r.json()
+        assert r.status_code == 422 and j["ok"] is False and j["stage"] == "shot_required"
+        assert "ショットが結ばれておらず" in j["detail"] and "Calendar へはまだ送れません" in j["detail"]
+        cal.post_retakes.assert_not_called()
+        cal.patch_task.assert_not_called()
+        cal.post_dm_thread.assert_not_called()
+        assert _saved_dirs() == []   # 控えの残骸なし(再送しても二重発令にならぬ)
+
+    @pytest.mark.parametrize("bad", ["0", "-1", None])
+    def test_shot_missing_values_all_stopped(self, client, v2, bad):
+        cal = _cal()
+        r = _post(client, cal, _form(shot_id=bad))
+        assert r.status_code == 422 and r.json()["stage"] == "shot_required"
+        cal.post_retakes.assert_not_called()
+        assert _saved_dirs() == []
+
+    def test_shotless_stop_comes_after_authority_check(self, client, v2, monkeypatch):
+        from fastapi import HTTPException
+
+        def _deny(*a, **k):
+            raise HTTPException(status_code=403, detail="no")
+        monkeypatch.setattr("app.routers.bff_write._require_qc_judge_authority", _deny)
+        assert _post(client, _cal(), _form(shot_id="0")).status_code == 403
+
+    def test_legacy_shotless_unchanged_keeps_shot_zero(self, client):
+        # 旧方式(既定)は一字も変えぬ: shot_id=0 をそのまま送る
         cal = _cal()
         r = _post(client, cal, _form(shot_id="0", task_id="123"))
         assert r.status_code == 200
-        body = cal.post_retakes.call_args[0][0]
-        assert body["shot_id"] == 0 and body["task_id"] == 123
+        assert cal.post_retakes.call_args[0][0]["shot_id"] == 0
+
+    def test_page_has_plain_branch_for_shot_required(self):
+        from pathlib import Path
+        html = (Path(__file__).parent.parent / "templates" / "director_retake_input.html").read_text(encoding="utf-8")
+        assert "data.stage === 'shot_required'" in html
 
     def test_legacy_save_failure_wording_keeps_space(self):
         # 旧方式の文言は一字も変えぬ: 『失敗しました: 』(コロンの後に空白)
@@ -364,3 +397,101 @@ class TestPageSnippet:
         assert "randomUUID" in html
         # 再送(応答なし)では鍵を保ち、成功・409 では作り直す
         assert html.count("_clientRequestId = null;") == 3   # 宣言+成功+409
+
+
+# ---- cmd_427b5: Calendar 陣 12/18 の答えに沿った偽 Calendar(契約を守らぬ本体は 422/409 で返す) ----
+def _strict_calendar(store=None):
+    store = {} if store is None else store
+
+    def post_retakes(body, actor_user_id=None):
+        def bad(detail, status=422):
+            raise _err(status, '{"detail": "%s"}' % detail)
+        if body.get("source") not in (None, "internal_qc", "client_fb"):
+            bad("source は internal_qc か client_fb")
+        sid = body.get("shot_id")
+        if not isinstance(sid, int) or isinstance(sid, bool) or sid <= 0:
+            bad("shot が存在しません")
+        crid = body.get("client_request_id")
+        if not isinstance(crid, str) or not crid.strip() or len(crid) > 255:
+            bad("client_request_id が不正です")
+        att = body.get("attachments")
+        if att is not None and (not isinstance(att, list) or len(att) > 50
+                                or any(not isinstance(a, str) or len(a) > 1024 for a in att)):
+            bad("attachments が不正です")
+        for old in ("markers", "comments", "direction", "due_date", "retake_id"):
+            if old in body and "timecodes" in body:
+                bad("正名と旧名が同着しています")
+        sig = (sid, body.get("task_id"), body.get("overall_comment"),
+               tuple((t.get("timecode"), t.get("comment")) for t in body.get("timecodes") or []))
+        key = (body.get("source") or "internal_qc", crid)
+        if key in store:
+            if store[key] != sig:
+                raise _err(409, '{"detail": "同じ client_request_id で中身の異なる発令が既に登録されています"}')
+            return {"id": 1, "existing": True}   # 同鍵同中身は既存行で 200
+        store[key] = sig
+        return {"id": 1}
+    cal = _cal()
+    cal.post_retakes.side_effect = post_retakes
+    return cal
+
+
+class TestCalendarContract427b5:
+    def test_strict_calendar_accepts_v2_body(self, client, v2):
+        cal = _strict_calendar()
+        r = _post(client, cal, _form())
+        assert r.status_code == 200 and r.json()["ok"] is True
+
+    def test_strict_calendar_would_reject_old_source_and_zero_shot(self):
+        cal = _strict_calendar()
+        for body in ({"source": "score", "shot_id": 5, "client_request_id": _CRID},
+                     {"shot_id": 0, "client_request_id": _CRID}):
+            with pytest.raises(httpx.HTTPStatusError):
+                cal.post_retakes(body)
+
+    def test_source_is_omitted_by_default_and_explicit_value_is_valid(self, client, v2, monkeypatch):
+        cal = _strict_calendar()
+        _post(client, cal, _form())
+        assert "source" not in cal.post_retakes.call_args[0][0]
+        monkeypatch.setattr(retake_store, "SOURCE_VALUE", "internal_qc")
+        cal2 = _strict_calendar()
+        assert _post(client, cal2, _form()).status_code == 200
+        assert cal2.post_retakes.call_args[0][0]["source"] == "internal_qc"
+
+    def test_409_with_real_calendar_body_is_shown_as_is(self, client, v2):
+        store = {}
+        cal = _strict_calendar(store)
+        assert _post(client, cal, _form()).status_code == 200
+        r = _post(client, cal, _form(direction="中身を変えた"))   # 同鍵・中身違い
+        j = r.json()
+        assert r.status_code == 409 and j["stage"] == "calendar_conflict"
+        assert "同じ client_request_id で中身の異なる発令が既に登録されています" in j["detail"]
+        assert "内容の違う発令" in j["detail"] and j["renew_client_request_id"] is True
+
+    def test_same_key_same_content_is_200(self, client, v2):
+        cal = _strict_calendar()
+        assert _post(client, cal, _form()).status_code == 200
+        r = _post(client, cal, _form())
+        assert r.status_code == 200 and r.json()["ok"] is True
+
+    @pytest.mark.parametrize("n", [8, 36, 64])
+    def test_score_key_format_fits_calendar_limit(self, n):
+        # Score の 8〜64 字は Calendar の 255 字・空白のみ不可に収まる
+        assert retake_store.normalize_client_request_id("a" * n) == "a" * n
+        assert 64 <= 255
+        assert retake_store.normalize_client_request_id("a" * 65) is None
+        assert retake_store.normalize_client_request_id("a" * 7) is None
+
+    @pytest.mark.parametrize("text", ['{"detail": "操作者の id が存在しません"}', '{"detail": "操作者のアカウントが無効です"}'])
+    def test_actor_422_bodies_are_surfaced(self, client, v2, text):
+        cal = _cal()
+        cal.post_retakes.side_effect = _err(422, text)
+        r = _post(client, cal, _form())
+        j = r.json()
+        assert r.status_code == 502 and j["stage"] == "calendar_post"
+        assert "422" in j["detail"] and text.split('"')[3] in j["detail"]
+
+    def test_no_attachments_or_asset_id_sent_in_step_a(self, client, v2):
+        cal = _strict_calendar()
+        _post(client, cal, _form())
+        body = cal.post_retakes.call_args[0][0]
+        assert "attachments" not in body and "asset_id" not in body

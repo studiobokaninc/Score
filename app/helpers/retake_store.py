@@ -152,7 +152,18 @@ def build_calendar_body(body: dict, paints: list[dict | None] | None = None) -> 
 # 切替: 環境変数 SCORE_CALENDAR_RETAKE_SCHEMA=v2 の時だけ新方式。既定(未設定・その他)は従来の
 # 旧キー併送のまま。切替の時機は殿の許し(Calendar 先行出荷)の後。値は要求ごとに読む(再起動不要)。
 SCHEMA_ENV = "SCORE_CALENDAR_RETAKE_SCHEMA"
-SOURCE_VALUE = "score"   # (source, client_request_id) の source。綴りは Calendar 陣の確定待ち(契約メモ参照)
+# source: Calendar は internal_qc か client_fb のみ受け、'score' は 422(Calendar 陣 12/18 02:02)。
+# 省けば Calendar が internal_qc にする。既定は『省く』: 値の綴りが将来変わっても 422 にならず、本番の版が
+# 手元の木と違っても未知の値で拒まれぬ(食い違いに最も強い)。明示したい時はここへ "internal_qc" を入れる
+# (鍵 (source, client_request_id) の source を Score 側で固定できるが、綴りが変われば 422 で止まる)。
+SOURCE_VALUE: str | None = None
+SHOT_REQUIRED_DETAIL = ("この task にはショットが結ばれておらず、Calendar へはまだ送れません。"
+                        "ショットの無い task の受け方を Calendar 側で確かめている最中です。入力はそのまま残してあります")
+
+
+def shot_missing(shot_id) -> bool:
+    """Calendar は実在の整数の shot_id を必須とする。0・負・無しは実在せず 422 になる。"""
+    return not isinstance(shot_id, int) or isinstance(shot_id, bool) or shot_id <= 0
 _CRID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
@@ -194,7 +205,9 @@ def build_calendar_body_v2(body: dict, paints: list[dict | None] | None, client_
     asset_id も送らぬ(受けの有無が未確認で、未知キーは 422 になる恐れ)。"""
     out: dict = {}
     shot_int = to_int(body.get("shot_id"))
-    out["shot_id"] = shot_int if shot_int is not None else 0
+    if shot_missing(shot_int):   # 呼び出し側(post_retakes)が送る前に止める。ここへ来たら組み立てを拒む
+        raise ValueError("shot_id が実在の整数ではないため v2 の本体は組めません")
+    out["shot_id"] = shot_int
     task_int = to_int(body.get("task_id"))
     if task_int is not None:
         out["task_id"] = task_int
@@ -223,7 +236,8 @@ def build_calendar_body_v2(body: dict, paints: list[dict | None] | None, client_
     ref = (body.get("reference_url") or "").strip()
     if ref:
         out["reference_url"] = ref
-    out["source"] = SOURCE_VALUE
+    if SOURCE_VALUE:
+        out["source"] = SOURCE_VALUE
     out["client_request_id"] = client_request_id
     return out
 

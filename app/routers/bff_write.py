@@ -293,6 +293,11 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     if _crid_bad:
         return JSONResponse(content={"ok": False, "stage": "validate", "detail": "発令番号(client_request_id)の形式が不正です。画面を開き直してください"}, status_code=400)
 
+    # cmd_427b: v2 の Calendar は実在の整数の shot_id を必須とし、0 は 422。ショットの無い task の発令は
+    # Calendar へ送る前に止め、理由を平明に出す。保存の前なので控えの残骸も二重発令も生まぬ(入力は画面に残る)。
+    if _v2 and _rs.shot_missing(shot_id):
+        return JSONResponse(content={"ok": False, "stage": "shot_required", "detail": _rs.SHOT_REQUIRED_DETAIL}, status_code=422)
+
     # cmd_419: 入力検証(保存前)。shot_id は Calendar の必須整数。ペイントは上限・形式を検査。
     if shot_id is None:
         return JSONResponse(content={"ok": False, "stage": "validate", "detail": "shot_id が整数ではありません"}, status_code=400)
