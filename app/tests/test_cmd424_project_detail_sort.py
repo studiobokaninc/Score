@@ -82,12 +82,11 @@ def _open(client, monkeypatch, users=None, members=None, tasks=None):
 
 
 class TestButtonAndModal:
-    def test_sort_button_is_first_in_list(self, client, monkeypatch):
+    def test_sort_button_is_leftmost_of_fixed_actions(self, client, monkeypatch):
+        # cmd_430: 『ソート』は固定の並び(全部展開・全部収納・CSV)の左端へ移った
         html = _open(client, monkeypatch)
-        i_list = html.index('id="pd-list"')
         i_btn = html.index('id="pd-sort-btn"')
-        i_first_seq = html.index('id="seq-1"')
-        assert i_list < i_btn < i_first_seq
+        assert i_btn < html.index('id="btn-expand-all"')
         assert ">ソート</button>" in html
 
     def test_modal_explains_shift_and_has_confirm_cancel(self, client, monkeypatch):

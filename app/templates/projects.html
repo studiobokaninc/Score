@@ -53,9 +53,20 @@
                 / role: <span translate="no">{{ p.get('role', '-') }}</span>
               </p>
             </div>
-            <a href="/project_detail/{{ _pid }}" data-project-open class="shrink-0 whitespace-nowrap {{ _pal.button_bg or 'bg-indigo-600' }} text-white rounded-2xl px-4 py-2 text-sm font-black {{ _pal.button_hover or 'hover:bg-indigo-700' }} transition-colors">
-              詳細を見る →
-            </a>
+            {# cmd_430: 『議事録』ボタンは『詳細を見る』の左。同じ大きさ。押すと下に議事録のリストが開く(既定は閉) #}
+            <div class="shrink-0 flex items-center gap-2">
+              {% if _meetings %}
+              <button type="button" onclick="toggleMeetingList(this)" aria-expanded="false" aria-controls="meeting-list-{{ _pid }}" data-meetings-toggle
+                class="shrink-0 whitespace-nowrap bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 rounded-2xl px-4 py-2 text-sm font-black transition-colors">
+                📋 議事録 {{ _meetings|length }}件
+              </button>
+              {% else %}
+              <span class="shrink-0 whitespace-nowrap text-xs text-slate-400">📋 議事録: なし</span>
+              {% endif %}
+              <a href="/project_detail/{{ _pid }}" data-project-open class="shrink-0 whitespace-nowrap {{ _pal.button_bg or 'bg-indigo-600' }} text-white rounded-2xl px-4 py-2 text-sm font-black {{ _pal.button_hover or 'hover:bg-indigo-700' }} transition-colors">
+                詳細を見る →
+              </a>
+            </div>
           </div>
 
           <!-- Body (always visible: description + open button + collapsible meeting list) -->
@@ -64,40 +75,27 @@
             <p class="text-xs text-slate-600 leading-relaxed mb-4 break-words" data-project-description>{{ p.get('description') }}</p>
             {% endif %}
 
-            {# 議事録ダイジェストリスト — 件数ボタンで開閉(既定は閉)・各行クリックで詳細モーダル #}
+            {# 議事録リスト — 上の『議事録』ボタンで開閉(既定は閉)・各行クリックで詳細モーダル #}
             {% if _meetings %}
-            <div class="bg-amber-50/60 border border-amber-100 rounded-2xl p-3" data-meetings-box>
-              <button type="button"
-                class="w-full flex items-center justify-between gap-2 text-left text-xs font-black text-amber-700"
-                onclick="toggleMeetingList(this)"
-                aria-expanded="false"
-                aria-controls="meeting-list-{{ _pid }}"
-                data-meetings-toggle>
-                <span>📋 議事録 {{ _meetings|length }}件</span>
-                <span class="shrink-0 text-base transition-transform" data-meetings-arrow aria-hidden="true">▶</span>
-              </button>
-              <ul id="meeting-list-{{ _pid }}" class="hidden space-y-2 mt-2" data-meetings-list>
-                {% for m in _meetings %}
-                <li>
-                  <button type="button" onclick="openMeetingModal({{ m.id or 0 }})"
-                    class="w-full text-left bg-white/70 hover:bg-white border border-amber-100 hover:border-amber-300 rounded-xl px-3 py-2 transition-colors">
-                    <div class="flex items-center justify-between gap-2 mb-1">
-                      <p class="text-sm font-bold text-slate-800 min-w-0 break-words">{{ m.title or '(無題)' }}</p>
-                      <span class="text-[10px] text-slate-400 shrink-0">{{ (m.date or '')[:10] }}</span>
-                    </div>
-                    <div class="flex flex-wrap gap-2 text-[10px]">
-                      {% if m.decisions %}<span class="text-slate-600">✅ 決定 {{ m.decisions|length }}</span>{% endif %}
-                      {% if m.tasks %}<span class="text-emerald-700">📌 タスク {{ m.tasks|length }}</span>{% endif %}
-                      {% if m.discussion_points %}<span class="text-indigo-700">💬 議題 {{ m.discussion_points|length }}</span>{% endif %}
-                      {% if m.deadlines %}<span class="text-rose-700">⏰ 期限 {{ m.deadlines|length }}</span>{% endif %}
-                    </div>
-                  </button>
-                </li>
-                {% endfor %}
-              </ul>
-            </div>
-            {% else %}
-            <p class="text-xs text-slate-400">📋 議事録: なし</p>
+            <ul id="meeting-list-{{ _pid }}" class="hidden space-y-2 bg-amber-50/60 border border-amber-100 rounded-2xl p-3" data-meetings-list>
+              {% for m in _meetings %}
+              <li>
+                <button type="button" onclick="openMeetingModal({{ m.id or 0 }})"
+                  class="w-full text-left bg-white/70 hover:bg-white border border-amber-100 hover:border-amber-300 rounded-xl px-3 py-2 transition-colors">
+                  <div class="flex items-center justify-between gap-2 mb-1">
+                    <p class="text-sm font-bold text-slate-800 min-w-0 break-words">{{ m.title or '(無題)' }}</p>
+                    <span class="text-[10px] text-slate-400 shrink-0">{{ (m.date or '')[:10] }}</span>
+                  </div>
+                  <div class="flex flex-wrap gap-2 text-[10px]">
+                    {% if m.decisions %}<span class="text-slate-600">✅ 決定 {{ m.decisions|length }}</span>{% endif %}
+                    {% if m.tasks %}<span class="text-emerald-700">📌 タスク {{ m.tasks|length }}</span>{% endif %}
+                    {% if m.discussion_points %}<span class="text-indigo-700">💬 議題 {{ m.discussion_points|length }}</span>{% endif %}
+                    {% if m.deadlines %}<span class="text-rose-700">⏰ 期限 {{ m.deadlines|length }}</span>{% endif %}
+                  </div>
+                </button>
+              </li>
+              {% endfor %}
+            </ul>
             {% endif %}
           </div>
         </div>
@@ -193,14 +191,11 @@
 
   <script>
     function toggleMeetingList(btn) {
-      const box = btn.closest('[data-meetings-box]');
-      if (!box) return;
-      const list = box.querySelector('[data-meetings-list]');
-      const arrow = box.querySelector('[data-meetings-arrow]');
+      const list = document.getElementById(btn.getAttribute('aria-controls'));
+      if (!list) return;
       const expanded = btn.getAttribute('aria-expanded') === 'true';
-      if (list) list.classList.toggle('hidden', expanded);
+      list.classList.toggle('hidden', expanded);
       btn.setAttribute('aria-expanded', expanded ? 'false' : 'true');
-      if (arrow) arrow.style.transform = expanded ? 'rotate(0deg)' : 'rotate(90deg)';
     }
     function openMeetingModal(mid) {
       const m = document.getElementById('meeting-modal-' + mid);
