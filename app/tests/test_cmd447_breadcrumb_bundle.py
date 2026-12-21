@@ -267,6 +267,26 @@ class TestStoreInBrowser:
         assert r["task"] is None                                              # 形が壊れた物は使わず取り直しへ
         assert "innerHTML" not in JS and "insertAdjacentHTML" not in JS and "document.write" not in JS
 
+    def test_saved_form_is_packed_and_reads_back_the_same(self):
+        out = run_js("""
+          await T.saveProject(126);
+          const raw = localStorage.getItem(T.base()+'p:126');
+          const task = T.fromStore(mkEl({bcLevel:'task',bcProject:'126',bcShot:'2',bcTask:'12'}));
+          const shot = T.fromStore(%s);
+          return {raw, task, shot};""" % SHOT_EL, routes=ROUTES)
+        raw = json.loads(out["res"]["raw"])
+        assert raw["tasks"]["2"] == [[11, 0], [12, 1]] and raw["tl"] == ["FX", "Comp"]    # 名は表で 1 つに・task は [id, 番号]
+        assert raw["shots"]["s58"][0] == [1, "c010"]
+        assert [i["label"] for i in out["res"]["task"]["items"]] == ["FX", "Comp"] and out["res"]["task"]["items"][1]["current"] is True
+        assert [i["href"] for i in out["res"]["shot"]["items"]] == ["/shot/1?project_id=126", "/shot/2?project_id=126"]
+
+    def test_tampered_label_index_does_not_break(self):
+        out = run_js("""
+          T.sSet('p:126', {t:5, seqs:[], shots:{}, shot_seq:{"2":"s58"}, tasks:{"2":[[12,99],[13,"__proto__"]]}, tl:["FX"]});
+          return T.fromStore(mkEl({bcLevel:'task',bcProject:'126',bcShot:'2',bcTask:'12'}));""")
+        items = out["res"]["items"]
+        assert all(i["href"].startswith("/task/") for i in items) and items[0]["label"] == "Task 12"
+
     def test_corrupt_json_is_discarded(self):
         out = run_js("""
           localStorage.setItem(T.base()+'p:126','{not json');

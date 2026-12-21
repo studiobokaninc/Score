@@ -143,11 +143,12 @@
     if (half > 0 && v.slice(0, half) === v.slice(half)) v = v.slice(0, half);
     return v.toLowerCase();
   }
-  function cleanList(arr, withHidden) {
+  function cleanList(arr, withHidden, lab) {
     var out = [];
     if (!Array.isArray(arr)) return out;
     for (var i = 0; i < arr.length; i++) {
       var x = arr[i]; if (!x || typeof x !== 'object') continue;
+      if (Array.isArray(x)) x = { id: x[0], label: lab ? (typeof x[1] === 'number' ? lab[x[1]] : '') : x[1] };   // 保存の詰め形 [id, 名] / task は [id, 名の番号]
       var id = toInt(x.id); if (id === null) continue;
       var it = { id: id, label: String(x.label == null ? '' : x.label).slice(0, 300) };
       if (withHidden) it.hidden = x.hidden === true;
@@ -221,7 +222,7 @@
       var r3 = finish(items, items.length); r3.savedAt = savedAt; return r3;
     }
     if (lv === 'task') {
-      var ta = B.tasks && Array.isArray(B.tasks[String(curShot)]) ? cleanList(B.tasks[String(curShot)]) : null;
+      var ta = B.tasks && Array.isArray(B.tasks[String(curShot)]) ? cleanList(B.tasks[String(curShot)], false, Array.isArray(B.tl) ? B.tl : null) : null;
       if (!ta || curTask === null) return null;
       items = ta.map(function (x) {
         if (x.id === curTask) found = true;
@@ -239,12 +240,25 @@
       .catch(function () { return null; });
   }
 
+  // 保存を小さくする詰め形: カットは [id,名]、task は [id,名の番号]+名の表(同じ名の繰り返しを 1 つにする)
+  function pack(v) {
+    var shots = {}, tasks = {}, tl = [], tix = {};
+    Object.keys(v.shots || {}).forEach(function (k) { shots[k] = (v.shots[k] || []).map(function (x) { return [x.id, x.label]; }); });
+    Object.keys(v.tasks || {}).forEach(function (k) {
+      tasks[k] = (v.tasks[k] || []).map(function (x) {
+        var n = String(x.label);
+        if (tix[n] === undefined) { tix[n] = tl.length; tl.push(n); }
+        return [x.id, tix[n]];
+      });
+    });
+    return { t: Date.now(), seqs: (v.seqs || []).map(function (q) { return { label: q.label }; }), shots: shots, shot_seq: v.shot_seq, tasks: tasks, tl: tl };
+  }
+
   // 1 案件ぶんを取って保存する(失敗は保存せぬ=次のホバーで 1 段ぶんだけ取り直す)
   function saveProject(pid) {
     return fetchBundle('scope=project&project_id=' + encodeURIComponent(pid)).then(function (v) {
       if (!v) return false;
-      var rec = v.denied ? { denied: true, t: Date.now() }
-        : { t: Date.now(), seqs: v.seqs, shots: v.shots, shot_seq: v.shot_seq, tasks: v.tasks };
+      var rec = v.denied ? { denied: true, t: Date.now() } : pack(v);
       return sSet('p:' + pid, rec);
     });
   }
@@ -486,7 +500,7 @@
     if (document.readyState === 'complete') go();
     else window.addEventListener('load', go, { once: true });
   }
-  if (window.__bcTestHook) window.__bcTest = { fromStore: fromStore, sGet: sGet, sSet: sSet, saveProject: saveProject, saveProjects: saveProjects, syncAll: syncAll, load: load, base: function () { return base; }, full: function () { return storeFull; } };   // 試験用(通常は無効)
+  if (window.__bcTestHook) window.__bcTest = { fromStore: fromStore, sGet: sGet, sSet: sSet, saveProject: saveProject, pack: pack, saveProjects: saveProjects, syncAll: syncAll, load: load, base: function () { return base; }, full: function () { return storeFull; } };   // 試験用(通常は無効)
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
