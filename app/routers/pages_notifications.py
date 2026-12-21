@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 from datetime import datetime
@@ -9,6 +10,8 @@ from jinja2 import Environment, FileSystemLoader
 from pathlib import Path
 from app.deps import get_actor_id, get_actor_role
 from app.adapters.calendar_factory import get_calendar_client
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _env = Environment(
@@ -129,6 +132,16 @@ def _decorate(notifications: list[dict]) -> list[dict]:
     return out
 
 
+def _as_notification_list(data) -> list[dict]:
+    """Calendar の応答を通知の list へ。list / {"notifications": [...]} のどちらも許し、
+    欄の欠けや型違いの要素は _decorate 側の .get と既定値で耐える。"""
+    if isinstance(data, dict):
+        data = data.get("notifications")
+    if not isinstance(data, list):
+        return []
+    return [n for n in data if isinstance(n, dict)]
+
+
 @router.get("/notification_center")
 def get_notification_center(request: Request, actor_id: str = Depends(get_actor_id)):
     role = get_actor_role(actor_id)
@@ -137,10 +150,16 @@ def get_notification_center(request: Request, actor_id: str = Depends(get_actor_
         user = client.get_me(actor_user_id=actor_id)
     except Exception:
         user = None
+    # cmd_445: Calendar の自分宛て通知は実クライアントの get_my_notifications
+    # (GET /api/me/notifications) で取る。失敗は黙って空にせず、ログと画面の帯で知らせる
+    # (通知センターの頁そのものは開ける)。
+    notifications = []
+    calendar_notif_error = False
     try:
-        notifications = client.get_notifications(actor_user_id=actor_id)
-    except Exception:
-        notifications = []
+        notifications = _as_notification_list(client.get_my_notifications(actor_user_id=actor_id))
+    except Exception as e:
+        calendar_notif_error = True
+        logger.warning("notification_center: Calendar の自分宛て通知を取得できず (%s: %s)", type(e).__name__, e)
     try:
         messages = client.get_messages(actor_user_id=actor_id)
     except Exception:
@@ -205,5 +224,6 @@ def get_notification_center(request: Request, actor_id: str = Depends(get_actor_
             "groups": groups,
             "counts": counts,
             "messages": messages,
+            "calendar_notif_error": calendar_notif_error,
         },
     )

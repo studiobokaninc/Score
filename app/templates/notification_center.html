@@ -112,6 +112,12 @@
       </div>
     {%- endmacro %}
 
+    {% if calendar_notif_error %}
+    <div id="calendar-notif-error" role="status" class="mb-4 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2 text-xs font-semibold text-amber-700">
+      Calendar の通知を取得できませんでした(DM の通知のみ表示しています)。時間をおいて開き直してください。
+    </div>
+    {% endif %}
+
     <!-- ===== 未読タブ ===== -->
     <div id="content-unread" class="tab-content active space-y-4">
       {% if groups and groups.unread %}
