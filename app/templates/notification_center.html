@@ -94,19 +94,19 @@
     </div>
 
     {% macro notification_card(n) -%}
-      <div id="notif-card-{{ n.id }}" data-notif-id="{{ n.id }}" data-category="{{ n.category }}" class="notification-card bg-white/40 backdrop-blur-xl border border-white/60 rounded-2xl p-4 flex items-start gap-4">
-        <div class="w-12 h-12 rounded-full {{ n.icon_bg }} flex items-center justify-center text-2xl flex-shrink-0">{{ n.emoji }}</div>
+      <div id="notif-card-{{ n.id|e }}" data-notif-id="{{ n.id|e }}" data-category="{{ n.category|e }}" class="notification-card bg-white/40 backdrop-blur-xl border border-white/60 rounded-2xl p-4 flex items-start gap-4">
+        <div class="w-12 h-12 rounded-full {{ n.icon_bg|e }} flex items-center justify-center text-2xl flex-shrink-0">{{ n.emoji|e }}</div>
         <div class="flex-1 min-w-0">
           <div class="flex items-start justify-between gap-2">
-            <p class="font-bold text-slate-800 text-sm" translate="no">{{ n.title or '通知' }}</p>
-            <button onclick="markNotificationRead({{ n.id }})" class="read-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-indigo-600 flex-shrink-0 text-sm" title="既読にする">✓</button>
+            <p class="font-bold text-slate-800 text-sm" translate="no">{{ (n.title or '通知')|e }}</p>
+            <button onclick="markNotificationRead({{ n.id|default("")|tojson|forceescape }})" class="read-btn w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-indigo-600 flex-shrink-0 text-sm" title="既読にする">✓</button>
           </div>
           {% if n.body %}
-          <p class="text-slate-600 text-xs mt-1">{{ n.body }}</p>
+          <p class="text-slate-600 text-xs mt-1">{{ n.body|e }}</p>
           {% endif %}
           <div class="flex items-center gap-4 mt-2">
-            {% if n.when_label %}<span class="text-slate-400 text-xs">{{ n.when_label }}</span>{% endif %}
-            {% if n.link %}<a href="{{ n.link }}" class="text-indigo-600 text-xs font-semibold hover:underline">詳細 →</a>{% endif %}
+            {% if n.when_label %}<span class="text-slate-400 text-xs">{{ n.when_label|e }}</span>{% endif %}
+            {% if n.link is string and ((n.link.startswith('/') and not n.link.startswith('//') and not n.link.startswith('/\\')) or n.link.startswith('http://') or n.link.startswith('https://')) %}<a href="{{ n.link|e }}" class="text-indigo-600 text-xs font-semibold hover:underline">詳細 →</a>{% endif %}
           </div>
         </div>
       </div>

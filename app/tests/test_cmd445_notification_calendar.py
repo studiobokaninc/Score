@@ -149,3 +149,62 @@ def test_with_mock_client_end_to_end(monkeypatch):
         t = c.get("/notification_center").text
     assert 'id="notif-card-1"' in t and 'id="notif-card-2"' in t  # user 30 宛の合成通知 2 件
     assert 'id="notif-card-3"' not in t  # 他人宛は出ぬ(今の権限どおり)
+
+
+# ---- cmd_445b (C1): Calendar 由来の文字を逃がして描く ------------------------------------
+XSS_NOTIFS = [
+    {"id": 21, "title": "<script>alert(1)</script>題", "body": "<img src=x onerror=alert(2)>本文",
+     "read": False, "created_at": "2026-12-21", "link": "javascript:alert(3)"},
+    {"id": 22, "title": "http の link", "body": "b", "read": False, "created_at": "2026-12-21", "link": "https://example.invalid/a?x=1&y=2"},
+    {"id": 23, "title": "内部の link", "body": "b", "read": False, "created_at": "2026-12-21", "link": "/shot/3"},
+    {"id": 24, "title": "危ない link 群", "body": "b", "read": False, "created_at": "2026-12-21", "link": "//evil.invalid/x"},
+    {"id": 25, "title": "data link", "body": "b", "read": False, "created_at": "2026-12-21", "link": "data:text/html,<script>1</script>"},
+    {"id": 26, "title": "属性破り", "body": "b", "read": False, "created_at": "2026-12-21", "link": '/a" onmouseover="alert(4)'},
+    {"id": 27, "title": "非文字列 link", "body": "b", "read": False, "created_at": "2026-12-21", "link": 123},
+    {"id": 28, "title": "改行 js", "body": "b", "read": False, "created_at": "2026-12-21", "link": "java\nscript:alert(5)"},
+]
+
+
+def _xss_html(make_client, threads=None):
+    return _ctx_groups(make_client(FakeCal(notifs=XSS_NOTIFS, threads=threads))).text
+
+
+def test_calendar_title_and_body_tags_are_escaped(make_client):
+    t = _xss_html(make_client)
+    assert "<script>alert(1)</script>" not in t
+    assert "<img src=x onerror=alert(2)>" not in t
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;題" in t
+    assert "&lt;img src=x onerror=alert(2)&gt;本文" in t
+
+
+def test_javascript_and_other_unsafe_links_are_not_rendered(make_client):
+    t = _xss_html(make_client)
+    for bad in ("javascript:", "//evil.invalid", "data:text/html", "java\nscript", "123", 'onmouseover="alert(4)'):
+        assert f'href="{bad}' not in t, bad
+    assert "alert(3)" not in t.replace("&lt;", "")  # 逃がされた題・本文の外には出ぬ
+    assert 'onmouseover="alert(4)' not in t
+    assert 'href="/a&#34; onmouseover=&#34;alert(4)"' in t  # 属性破りは " が逃がされ href の中に収まる(無害)
+
+
+def test_normal_http_and_internal_links_are_rendered(make_client):
+    t = _xss_html(make_client)
+    assert 'href="https://example.invalid/a?x=1&amp;y=2"' in t
+    assert 'href="/shot/3"' in t
+
+
+def test_dm_body_tags_are_escaped_and_plain_text_unchanged(make_client):
+    th = [{"thread_id": 9, "participants": [{"name": "A"}, {"name": "B"}],
+           "last_message": "<b>太字</b><script>alert(6)</script>", "updated_at": "2026-12-21T10:00:00"},
+          {"thread_id": 10, "participants": [{"name": "A"}, {"name": "B"}],
+           "last_message": "ふつうの文です", "updated_at": "2026-12-21T10:00:00"}]
+    t = _xss_html(make_client, threads=th)
+    assert "<script>alert(6)</script>" not in t and "<b>太字</b>" not in t
+    assert "&lt;b&gt;太字&lt;/b&gt;" in t
+    assert "ふつうの文です" in t  # タグの無い通常の文は同じ見え方
+
+
+def test_id_cannot_break_out_of_attributes(make_client):
+    n = [{"id": '7" onclick="alert(7)', "title": "t", "body": "b", "read": False, "created_at": "2026-12-21"}]
+    t = _ctx_groups(make_client(FakeCal(notifs=n))).text
+    assert '" onclick="alert(7)' not in t
+    assert "onclick=\"alert(7)" not in t
