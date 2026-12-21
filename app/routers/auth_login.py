@@ -112,6 +112,8 @@ def test_login(user_id: int, next: str = "/dashboard"):
     response = RedirectResponse(url=next_url, status_code=303)
     response.set_cookie("score_token", token, httponly=True, samesite="lax", path="/", secure=False, max_age=max_age)
     response.set_cookie("score_routine_done", _jst_today, httponly=False, samesite="lax", path="/", secure=False, max_age=max_age)
+    # cmd_447: ログインし直した時は、ブラウザに保存してあるパンくずの一覧(前の人・前の日の物)を捨てさせ、その日の初回の一括取得をやり直す
+    response.set_cookie("bc_purge", "1", httponly=False, samesite="lax", path="/", secure=False, max_age=600)
     return response
 
 

@@ -152,6 +152,13 @@ class TestLogoutMarker:
         assert "bc_purge=1" in joined and "score_token=" in joined
 
 
+    def test_login_page_purges_store_and_login_sets_marker(self):
+        html = (APP_DIR / "templates" / "login.html").read_text(encoding="utf-8")
+        assert "bc:v1:" in html and "localStorage.removeItem" in html
+        src = (APP_DIR / "routers" / "auth_login.py").read_text(encoding="utf-8")
+        assert src.count('"bc_purge"') == 2 and src.count('key="bc_purge"') == 1     # ログイン成功時・ログアウト時の各 1 箇所
+
+
 # ------------------------------------------------------------------ 画面: 保存(本物の JS を Node で動かす)
 def run_js(code, uid="42", **kw):
     node = shutil.which("node")

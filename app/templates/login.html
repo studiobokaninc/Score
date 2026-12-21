@@ -7,6 +7,7 @@
 <script src="https://cdn.tailwindcss.com"></script>
 {# 殿御命 2026-06-10: 全ページ共通デザイン (font + theme + dark) #}
 <script>try{ if (localStorage.getItem('score_theme') === 'dark') document.documentElement.classList.add('dark'); }catch(e){}</script>
+<script>/* cmd_447: ログイン前の頁=ログアウト後。ブラウザに保存したパンくずの一覧を消す */try{ Object.keys(localStorage).forEach(function(k){ if (k.indexOf('bc:v1:') === 0) localStorage.removeItem(k); }); }catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">

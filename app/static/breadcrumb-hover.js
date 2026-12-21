@@ -352,7 +352,7 @@
     el.setAttribute('aria-haspopup', 'true');
     el.setAttribute('aria-expanded', 'false');
 
-    var openT = null, closeT = null, token = 0;
+    var openT = null, closeT = null, token = 0, refreshing = false;
 
     function isOpen() { return !panel.hidden; }
 
@@ -396,10 +396,12 @@
         rb.textContent = '最新に更新';
         rb.addEventListener('click', function (ev) {
           ev.preventDefault(); ev.stopPropagation();
-          rb.disabled = true; rb.textContent = '更新中…';
+          if (refreshing) return;
+          refreshing = true;   // 釦が置き換わって focus を失っても、一覧を閉じぬ
+          rb.textContent = '更新中…';
           refreshStore(toInt(el.dataset.bcProject)).then(function () {
             return load(el);
-          }).then(function (d2) { if (isOpen()) render(d2); });
+          }).then(function (d2) { if (isOpen()) render(d2); }).then(function () { refreshing = false; }, function () { refreshing = false; });
         });
         f.appendChild(rb);
         box.appendChild(f);
@@ -459,6 +461,7 @@
       else clearTimeout(closeT);
     });
     wrap.addEventListener('focusout', function (e) {
+      if (refreshing) return;
       if (!wrap.contains(e.relatedTarget)) scheduleClose();
     });
     wrap.addEventListener('keydown', function (e) {
