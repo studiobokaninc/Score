@@ -23,19 +23,21 @@
 
   <!-- パンくずリスト + ヘッダー -->
   <header class="sticky top-0 z-20 bg-white/40 backdrop-blur-xl border-b border-white/60 px-8 py-4">
+    {# cmd_439: 各段へホバーで同じ階層の兄弟の一覧(共通部品 static/breadcrumb-hover.js・段の href は不変) #}
+    {% from '_bc_attrs.html' import bc %}
     <nav class="flex items-center gap-2 text-sm text-slate-500 mb-2">
       <a href="/projects" class="hover:text-indigo-600 transition-colors">プロジェクト一覧</a>
       <span class="text-slate-300">›</span>
-      <a href="/project_detail/{{ project_id or 33 }}" class="hover:text-indigo-600 transition-colors"><span translate="no">{{ project_name or '-' }}</span></a>
+      <a href="/project_detail/{{ project_id or 33 }}" class="hover:text-indigo-600 transition-colors" {{ bc('project', project_id) }}><span translate="no">{{ project_name or '-' }}</span></a>
       <span class="text-slate-300">›</span>
-      <a href="/project_detail/{{ project_id or 33 }}" class="hover:text-indigo-600 transition-colors"><span translate="no">{{ seq_code or 'SEQ01' }}</span></a>
+      <a href="/project_detail/{{ project_id or 33 }}" class="hover:text-indigo-600 transition-colors" {{ bc('seq', project_id, seq_code, shot_id) }}><span translate="no">{{ seq_code or 'SEQ01' }}</span></a>
       <span class="text-slate-300">›</span>
       {% if isolated_task %}
-      <a href="/shot/{{ shot_id }}{{ '?project_id=' ~ project_id if project_id else '' }}" class="hover:text-indigo-600 transition-colors" translate="no">{{ shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) }}</a>
+      <a href="/shot/{{ shot_id }}{{ '?project_id=' ~ project_id if project_id else '' }}" class="hover:text-indigo-600 transition-colors" translate="no" {{ bc('shot', project_id, seq_code, shot_id) }}>{{ shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) }}</a>
       <span class="text-slate-300">›</span>
-      <span class="font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg" translate="no">{{ task_name }}</span>
+      <span class="font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg" translate="no" {{ bc('task', project_id, seq_code, shot_id, task_id) }}>{{ task_name }}</span>
       {% else %}
-      <span class="font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg" translate="no">{{ shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) }}</span>
+      <span class="font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-lg" translate="no" {{ bc('shot', project_id, seq_code, shot_id) }}>{{ shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) }}</span>
       {% endif %}
     </nav>
     <div class="flex items-center justify-between">

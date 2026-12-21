@@ -46,17 +46,19 @@
   </header>
 
   <!-- パンくず -->
+  {# cmd_439: 各段へホバーで同じ階層の兄弟の一覧(共通部品 static/breadcrumb-hover.js・段の href は不変) #}
+  {% from '_bc_attrs.html' import bc %}
   <nav class="text-sm text-gray-500 mb-2 px-4 py-2">
     <a href="/projects" class="hover:text-indigo-600">プロジェクト一覧</a>
     <span class="mx-1">›</span>
-    <a href="/project_detail/{{ project_id or 33 }}" class="hover:text-indigo-600"><span translate="no">{{ project_name or '-' }}</span></a>
+    <a href="/project_detail/{{ project_id or 33 }}" class="hover:text-indigo-600" {{ bc('project', project_id) }}><span translate="no">{{ project_name or '-' }}</span></a>
     <span class="mx-1">›</span>
     <a href="/project_detail/{{ project_id or 33 }}" class="hover:text-indigo-600"><span translate="no">SEQ01</span></a>
     <span class="mx-1">›</span>
-    <a href="/shot/{{ shot_id }}{{ '?project_id=' ~ project_id if project_id else '' }}" class="hover:text-indigo-600"><span translate="no">SHOT_{{ shot_id }}</span></a>
+    <a href="/shot/{{ shot_id }}{{ '?project_id=' ~ project_id if project_id else '' }}" class="hover:text-indigo-600" {{ bc('shot', project_id, seq_code, shot_id) }}><span translate="no">SHOT_{{ shot_id }}</span></a>
     <span class="mx-1">›</span>
     {% if task_name %}
-    <a href="/task/{{ task_id }}" class="hover:text-indigo-600" translate="no">{{ task_name }}</a>
+    <a href="/task/{{ task_id }}" class="hover:text-indigo-600" translate="no" {{ bc('task', project_id, seq_code, shot_id, task_id) }}>{{ task_name }}</a>
     <span class="mx-1">›</span>
     {% endif %}
     <span class="text-gray-700">📎 参考資料</span>

@@ -24,6 +24,8 @@
   <main class="flex-1 {{ '' if embed else 'ml-24' }} overflow-y-auto p-8 pb-32">
 
     <!-- パンくず -->
+    {# cmd_439: 各段へホバーで同じ階層の兄弟の一覧(共通部品 static/breadcrumb-hover.js・段の href は不変) #}
+    {% from '_bc_attrs.html' import bc %}
     <nav class="text-xs text-slate-500 mb-4">
       <a href="/director_dashboard" class="hover:text-purple-600 transition-colors">🏠ホーム</a>
       <span class="mx-1">›</span>
@@ -31,18 +33,18 @@
       <span class="mx-1">›</span>
       {# cmd_424①: 案件名・シーケンス名をリンクに #}
       {% if project_id %}
-      <a id="bc-project" href="/project_detail/{{ project_id }}" class="hover:text-purple-600 transition-colors">🎞️<span translate="no">{{ proj_name or '-' }}</span></a>
+      <a id="bc-project" href="/project_detail/{{ project_id }}" class="hover:text-purple-600 transition-colors" {{ bc('project', project_id) }}>🎞️<span translate="no">{{ proj_name or '-' }}</span></a>
       {% else %}
       <span class="hover:text-purple-600 transition-colors">🎞️<span translate="no">{{ proj_name or '-' }}</span></span>
       {% endif %}
       <span class="mx-1">›</span>
       {% if project_id and seq_code %}
-      <a id="bc-seq" href="/project_detail/{{ project_id }}?seq={{ seq_code|urlencode }}" class="hover:text-purple-600 transition-colors" translate="no">{{ seq_code }}</a>
+      <a id="bc-seq" href="/project_detail/{{ project_id }}?seq={{ seq_code|urlencode }}" class="hover:text-purple-600 transition-colors" translate="no" {{ bc('seq', project_id, seq_code, shot_id) }}>{{ seq_code }}</a>
       {% else %}
       <span class="hover:text-purple-600 transition-colors" translate="no">{{ seq_code or '-' }}</span>
       {% endif %}
       <span class="mx-1">›</span>
-      <a href="/shot/{{ shot_id }}{{ '?project_id=' ~ project_id if project_id else '' }}" class="hover:text-purple-600 transition-colors" translate="no">{{ shot_code or ('SHOT_' + (shot_id|string)) }}</a>
+      <a href="/shot/{{ shot_id }}{{ '?project_id=' ~ project_id if project_id else '' }}" class="hover:text-purple-600 transition-colors" translate="no" {{ bc('shot', project_id, seq_code, shot_id) }}>{{ shot_code or ('SHOT_' + (shot_id|string)) }}</a>
       <span class="mx-1">›</span>
       <span class="text-purple-600 font-bold"><span translate="no">Retake</span>入力</span>
     </nav>
@@ -989,5 +991,6 @@
 ScoreMention.attach('#retake-direction');
 ScoreMention.attach('#comment-cards textarea');
 </script>
+{% include '_breadcrumb_hover.html' %}
 </body>
 </html>

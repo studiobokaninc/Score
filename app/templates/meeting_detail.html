@@ -19,7 +19,7 @@
       <a href="/lead_dashboard" class="hover:text-indigo-600">ダッシュボード</a>
       <span class="text-slate-300 mx-1">›</span>
       <a href="/projects" class="hover:text-indigo-600">プロジェクト一覧</a>
-      {% if project_name %}<span class="text-slate-300 mx-1">›</span><a href="/project_detail/{{ meeting.project_id }}" class="hover:text-indigo-600" translate="no">{{ project_name }}</a>{% endif %}
+      {% if project_name %}<span class="text-slate-300 mx-1">›</span><a href="/project_detail/{{ meeting.project_id }}" class="hover:text-indigo-600" translate="no" {% from '_bc_attrs.html' import bc %}{{ bc('project', meeting.project_id) }}>{{ project_name }}</a>{% endif %}
       <span class="text-slate-300 mx-1">›</span>
       <span class="text-indigo-600 font-bold">📋 議事録</span>
     </nav>
@@ -146,5 +146,6 @@
 
     {% endif %}
   </main>
+{% include '_breadcrumb_hover.html' %}
 </body>
 </html>

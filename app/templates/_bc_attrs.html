@@ -1,0 +1,11 @@
+{#- cmd_439: パンくずの段へ「ホバーで同じ階層の兄弟の一覧」を付ける data 属性を返す共通マクロ。
+    static/breadcrumb-hover.js がこの属性を持つ段へだけ働く。段の href・見た目・動きは変えぬ。
+    使い方: {% from '_bc_attrs.html' import bc %} … <a href="…" {{ bc('shot', project_id, seq_code, shot_id) }}>
+    案件が決まらぬ時(project 以外で project_id が空)は何も出さぬ=従来どおり。値は必ず |e で包む。 -#}
+{% macro bc(level, project_id=None, seq=None, shot_id=None, task_id=None) -%}
+{%- if level == 'project' and project_id %} data-bc-level="project" data-bc-project="{{ project_id|e }}"
+{%- elif level == 'seq' and project_id %} data-bc-level="seq" data-bc-project="{{ project_id|e }}"{% if seq %} data-bc-seq="{{ seq|e }}"{% endif %}{% if shot_id %} data-bc-shot="{{ shot_id|e }}"{% endif %}
+{%- elif level == 'shot' and project_id and shot_id %} data-bc-level="shot" data-bc-project="{{ project_id|e }}" data-bc-shot="{{ shot_id|e }}"{% if seq %} data-bc-seq="{{ seq|e }}"{% endif %}
+{%- elif level == 'task' and project_id and shot_id and task_id %} data-bc-level="task" data-bc-project="{{ project_id|e }}" data-bc-shot="{{ shot_id|e }}" data-bc-task="{{ task_id|e }}"
+{%- endif -%}
+{%- endmacro %}
