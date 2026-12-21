@@ -166,6 +166,7 @@ def get_project_detail(project_id: int, request: Request, seq: str = "", actor_i
             "role": role,
             "active": "project",
             "project_id": project_id,
+            "my_cuid": actor_id,
             "focus_seq_idx": focus_seq_idx,
             "sort_members": sort_members,
             "project_name": project_name,

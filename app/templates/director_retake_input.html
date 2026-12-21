@@ -6,7 +6,7 @@
   <title>リテイク発行 — Score</title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="h-screen bg-gradient-to-br from-[#E0F2FE] via-[#F3E8FF] to-[#FCE7F3] flex overflow-hidden font-sans">
+<body class="h-screen bg-gradient-to-br from-[#E0F2FE] via-[#F3E8FF] to-[#FCE7F3] flex overflow-hidden font-sans" {% if my_cuid %}data-my-cuid="{{ my_cuid|e }}"{% endif %}>
 {% if demo_mode %}
 <div style="background:#f39c12;color:#fff;text-align:center;padding:6px 12px;font-size:12px;font-weight:bold;position:fixed;top:0;left:0;right:0;z-index:9999;letter-spacing:0.05em;">
   ⚠️ DEMO DATA — 本番データではありません

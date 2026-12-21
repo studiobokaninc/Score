@@ -75,6 +75,8 @@ def post_login(
         secure=False,
         max_age=max_age,
     )
+    # cmd_447: ログインし直した時は、ブラウザに保存してあるパンくずの一覧(前の人・前の日の物)を捨てさせる
+    response.set_cookie("bc_purge", "1", httponly=False, samesite="lax", path="/", secure=False, max_age=600)
     return response
 
 
