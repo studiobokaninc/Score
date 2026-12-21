@@ -8,8 +8,11 @@
  *   data-bc-task="<タスク id>"              (task)
  *
  * 作り:
- *  - 一覧は【ホバー(またはキーボードの focus)した時に遅延取得】。頁の読み込みでは何も取りに行かぬ。
+ *  - 一覧は【頁の読み込みが済んだ後の手すきの時に、各段を 1 つずつ順に先読み】する(cmd_446)。
+ *    頁の初めの表示は遅らせぬ。先読みが済んでいればホバーで待たずに出る。
+ *    先読みの最中にホバーされたら二重には取らず、その取得の終わりを待つ。取得に失敗したらホバー時に取り直す。
  *    取得結果は同じ頁の間だけ覚える(同じ段へ戻っても再取得せぬ)。
+ *  - 一覧の幅は、その段(ホバー前のパンくずの一項)の幅に合わせる。長い名は省略記号(…)で収め、全文は title で見える。
  *  - 段と一覧の間に隙間を作らぬ(一覧の上に透明の橋渡しの余白)+ 閉じるまで短い猶予。一覧へ移る間に消えぬ。
  *  - タッチ・押下: 段そのものは今までどおりそのまま遷移(一覧はホバー/キーボード用。タッチでは開かぬ=壊れぬ)。
  *  - キーボード: 段へ focus で開く / ↓で一覧へ / ↑↓で移動 / Esc で閉じて段へ戻る / 外へ出れば閉じる。
@@ -28,18 +31,18 @@
   // ---- 見た目(外部 CSS を足さず自己完結。dark.css の .dark にも合わせる) ----
   var css = [
     '.bc-wrap{position:relative;display:inline-block}',
-    '.bc-panel{position:absolute;left:0;top:100%;z-index:80;min-width:12rem;max-width:22rem;',
+    '.bc-panel{position:absolute;left:0;top:100%;z-index:80;width:100%;min-width:6rem;box-sizing:border-box;',
     '  padding-top:6px;/* 段と一覧の隙間を埋める橋渡し(透明) */}',
     '.bc-panel[hidden]{display:none}',
     '.bc-box{background:rgba(255,255,255,.97);border:1px solid rgba(148,163,184,.45);border-radius:.75rem;',
     '  box-shadow:0 10px 30px rgba(15,23,42,.18);padding:.25rem;max-height:18rem;overflow-y:auto;',
-    '  font-size:.8125rem;line-height:1.25rem;font-weight:500;text-align:left;white-space:nowrap}',
+    '  font-size:.8125rem;line-height:1.25rem;font-weight:500;text-align:left;white-space:nowrap;box-sizing:border-box}',
     '.bc-item{display:block;padding:.3rem .65rem;border-radius:.5rem;color:#334155;text-decoration:none;',
-    '  overflow:hidden;text-overflow:ellipsis;max-width:21rem}',
+    '  overflow:hidden;text-overflow:ellipsis;max-width:100%;box-sizing:border-box}',
     '.bc-item:hover,.bc-item:focus{background:#eff6ff;color:#2563eb;outline:none}',
     '.bc-item[aria-current="true"]{background:#dbeafe;color:#1d4ed8;font-weight:700}',
     '.bc-item[aria-current="true"]::before{content:"\\25B6\\00a0";font-size:.6rem;vertical-align:1px}',
-    '.bc-note{padding:.35rem .65rem;color:#64748b;font-size:.75rem}',
+    '.bc-note{padding:.35rem .65rem;color:#64748b;font-size:.75rem;white-space:normal}',
     '.dark .bc-box{background:rgba(30,41,59,.97);border-color:rgba(100,116,139,.6)}',
     '.dark .bc-item{color:#e2e8f0}',
     '.dark .bc-item:hover,.dark .bc-item:focus{background:rgba(51,65,85,.9);color:#93c5fd}',
@@ -216,9 +219,45 @@
     });
   }
 
+  // ---- 先読み(cmd_446) ----
+  // 頁の load 後、手すきの時に各段の一覧を【1 つずつ順に】取りに行く(同時 1 件・間に小休止)。
+  // 件数の多いシーケンスでも頁が重くならぬよう、取得の数は段の数(最大 4)に限る。
+  // 失敗しても何もしない(load() が覚えを消すので、ホバー時に取り直す)。権限の絞りはサーバ側のまま不変。
+  var PREFETCH_GAP = 150;   // ms: 1 件ごとの小休止
+  var PREFETCH_IDLE_TIMEOUT = 2500;
+  var prefetchQ = [];
+  var prefetchBusy = false;
+
+  function whenIdle(fn) {
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(fn, { timeout: PREFETCH_IDLE_TIMEOUT });
+    else setTimeout(fn, 200);
+  }
+
+  function pump() {
+    if (prefetchBusy || !prefetchQ.length) return;
+    prefetchBusy = true;
+    var el = prefetchQ.shift();
+    // 既に取得済み/取得中(ホバーが先に始めた等)なら、その結果を待つだけで二重には取らぬ
+    load(el).then(function () {}, function () {}).then(function () {
+      setTimeout(function () { prefetchBusy = false; whenIdle(pump); }, PREFETCH_GAP);
+    });
+  }
+
+  function startPreload(els) {
+    var conn = navigator.connection;
+    if (conn && conn.saveData) return;   // 通信量を節約する設定の時は先読みせぬ(ホバー時に取る)
+    for (var i = 0; i < els.length; i++) prefetchQ.push(els[i]);
+    whenIdle(pump);
+  }
+
   function init() {
     var els = document.querySelectorAll('[data-bc-level]');
-    for (var i = 0; i < els.length; i++) enhance(els[i]);
+    var list = [];
+    for (var i = 0; i < els.length; i++) { enhance(els[i]); list.push(els[i]); }
+    if (!list.length) return;
+    // 頁のほかの要素の読み込みが済んでから始める
+    if (document.readyState === 'complete') startPreload(list);
+    else window.addEventListener('load', function () { startPreload(list); }, { once: true });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
