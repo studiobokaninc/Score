@@ -24,7 +24,7 @@ class TestWidth:
         r = _rule(".bc-panel")
         assert "width:100%" in r                      # 段(wrap=段の幅)に合わせる
         assert "max-width:22rem" not in r and "min-width:12rem" not in r   # 旧: 12〜22rem の広い幅
-        assert "min-width:6rem" in r                  # 極端に狭い段でも押せる下限
+        assert "min-width:7.5rem" in r                  # 極端に狭い段でも押せる下限
 
     def test_long_names_are_ellipsised_not_overflowing(self):
         item = _rule(".bc-item")

@@ -31,13 +31,13 @@
   // ---- 見た目(外部 CSS を足さず自己完結。dark.css の .dark にも合わせる) ----
   var css = [
     '.bc-wrap{position:relative;display:inline-block}',
-    '.bc-panel{position:absolute;left:0;top:100%;z-index:80;width:100%;min-width:6rem;box-sizing:border-box;',
+    '.bc-panel{position:absolute;left:0;top:100%;z-index:80;width:100%;min-width:7.5rem;box-sizing:border-box;',
     '  padding-top:6px;/* 段と一覧の隙間を埋める橋渡し(透明) */}',
     '.bc-panel[hidden]{display:none}',
     '.bc-box{background:rgba(255,255,255,.97);border:1px solid rgba(148,163,184,.45);border-radius:.75rem;',
     '  box-shadow:0 10px 30px rgba(15,23,42,.18);padding:.25rem;max-height:18rem;overflow-y:auto;',
     '  font-size:.8125rem;line-height:1.25rem;font-weight:500;text-align:left;white-space:nowrap;box-sizing:border-box}',
-    '.bc-item{display:block;padding:.3rem .65rem;border-radius:.5rem;color:#334155;text-decoration:none;',
+    '.bc-item{display:block;padding:.3rem .5rem;border-radius:.5rem;color:#334155;text-decoration:none;',
     '  overflow:hidden;text-overflow:ellipsis;max-width:100%;box-sizing:border-box}',
     '.bc-item:hover,.bc-item:focus{background:#eff6ff;color:#2563eb;outline:none}',
     '.bc-item[aria-current="true"]{background:#dbeafe;color:#1d4ed8;font-weight:700}',
