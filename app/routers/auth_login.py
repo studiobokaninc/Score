@@ -128,4 +128,6 @@ def post_logout():
         secure=False,
         max_age=0,
     )
+    # cmd_447: パンくずの一覧をブラウザへ保存してある物を、次に開いた頁で消させる目印(中身は無い・JS が読んで消す)
+    response.set_cookie(key="bc_purge", value="1", httponly=False, samesite="lax", path="/", secure=False, max_age=600)
     return response

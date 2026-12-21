@@ -41,15 +41,14 @@ class TestPrefetchWiring:
         assert "addEventListener('load'" in JS and "readyState === 'complete'" in JS
 
     def test_one_at_a_time_in_order(self):
-        # 同時 1 件(prefetchBusy)・順に(キュー)・間に小休止
-        assert "prefetchBusy" in JS and "prefetchQ.shift()" in JS and "PREFETCH_GAP" in JS
+        # cmd_447 で頁ごとの先読み(段ごとのキュー)は外した。代わりの一括取得は 1 案件ずつ順に・間に小休止
+        assert "prefetchBusy" not in JS and "prefetchQ" not in JS and "startPreload" not in JS
+        assert "GAP" in JS and "ids[i++]" in JS
 
-    def test_prefetch_and_hover_share_one_request(self):
-        # どちらも load(el) を通る=同じ Promise を共有し二重に取らぬ。fetch は 1 箇所のまま
+    def test_hover_fallback_shares_one_request(self):
+        # ホバー時の取得(保存が使えぬ時の落ち先)は同じ段なら Promise を共有し二重に取らぬ。fetch は 1 箇所のまま
         assert JS.count("fetch(") == 1
         assert "if (!cache[key])" in JS
-        pump = JS[JS.index("function pump()"):JS.index("function startPreload")]
-        assert "load(el)" in pump
 
     def test_failure_is_forgotten_so_hover_retries(self):
         assert "delete cache[key]" in JS
@@ -57,7 +56,7 @@ class TestPrefetchWiring:
     def test_prefetch_does_not_block_first_paint(self):
         # init は即座に fetch せず、load 後の手すきまで待つ
         init = JS[JS.index("function init()"):]
-        assert "startPreload" in init and "fetch(" not in init
+        assert "syncAll" in init and "fetch(" not in init
 
     def test_save_data_respected_and_no_innerhtml(self):
         assert "saveData" in JS
@@ -65,7 +64,7 @@ class TestPrefetchWiring:
 
     def test_cache_buster_bumped(self):
         part = (APP_DIR / "templates" / "_breadcrumb_hover.html").read_text(encoding="utf-8")
-        assert "breadcrumb-hover.js?v=cmd446" in part and part.count("breadcrumb-hover.js") == 1
+        assert "breadcrumb-hover.js?v=cmd447" in part and part.count("breadcrumb-hover.js") == 1
 
 
 class TestPermissionUnchanged:

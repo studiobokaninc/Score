@@ -240,3 +240,107 @@ def get_breadcrumb_siblings(
             "current": tid == task_id,
         })
     return _finish(level, items)
+
+
+# ---------------------------------------------------------------------------
+# cmd_447: 一括取得の口。その日の初回に、ブラウザが「見られる範囲の兄弟一覧」を全部取って保存するための口。
+# 段ごとの口(上の /siblings)と【同じ絞り】を通す(fail-closed)。新しい抜け道は作らぬ。
+#   scope=projects          : 見てよい案件の一覧(Calendar 1〜2 回)
+#   scope=project&project_id: その案件の seq・カット・タスクの兄弟一覧を【まとめて】(get_shots 1 回 + get_tasks_by_project 1 回
+#                             + 権限の確認。案件を見てよい者でなければ 403)。
+# 画面へ返すのは id と名のみ(href は画面側が id から組む=保存を小さく・改ざんされても / 始まりの自サイト URL にしかならぬ)。
+# 案件ごとに分けるので、1 回の応答が大きくなり過ぎず、1 案件が遅くても他へ響かぬ。
+# ---------------------------------------------------------------------------
+def _bundle_resp(payload: dict) -> JSONResponse:
+    return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
+
+
+@router.get("/api/breadcrumb/bundle")
+def get_breadcrumb_bundle(
+    scope: str = Query(..., description="projects | project"),
+    project_id: int | None = None,
+    actor_id: str = Depends(get_actor_id),
+):
+    if scope not in ("projects", "project"):
+        raise HTTPException(status_code=422, detail="unknown scope")
+    client = get_calendar_client()
+
+    if scope == "projects":
+        items, seen = [], set()
+        for p in _visible_projects(client, actor_id):
+            pid = _int_or_none(p.get("id"))
+            if pid is None or pid in seen:
+                continue
+            seen.add(pid)
+            hidden = (p.get("status") or "").lower() in _HIDDEN_PROJECT_STATUS
+            items.append({
+                "id": pid,
+                "label": str(p.get("name") or p.get("title") or f"Project {pid}"),
+                "hidden": hidden,   # 完了等。今いる案件でなければ一覧から外す(クライアントが判断)
+            })
+        items.sort(key=lambda i: _natural_key(i["label"]))
+        return _bundle_resp({"scope": "projects", "items": items[:MAX_ITEMS * 4], "total": len(items)})
+
+    if project_id is None:
+        raise HTTPException(status_code=422, detail="project_id required")
+    if not _actor_can_see_project(client, actor_id, project_id):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+    try:
+        shots = client.get_shots(project_id, actor_user_id=actor_id) or []
+    except Exception:
+        shots = []
+
+    def _sid(s):
+        return _int_or_none(getattr(s, "shot_id", None) or getattr(s, "id", None))
+
+    seq_names = {}                 # norm -> 表示名
+    shots_by_seq = {}              # norm -> [{id,label}]
+    shot_ids = {}                  # id -> (norm, code)
+    for s in shots:
+        sid = _sid(s)
+        sc = (getattr(s, "seq_code", None) or "").strip()
+        key = _norm_seq(sc)
+        if sc:
+            seq_names.setdefault(key, sc)
+        if sid is None:
+            continue
+        label = getattr(s, "shot_code", None) or getattr(s, "name", None) or f"SHOT_{sid:03d}"
+        shots_by_seq.setdefault(key, []).append({"id": sid, "label": str(label)})
+        shot_ids[sid] = (key, getattr(s, "shot_code", None) or "")
+
+    seqs = [
+        {"key": k, "label": n}
+        for k, n in sorted(seq_names.items(), key=lambda kv: _natural_key(kv[1]))
+    ]
+    for k in shots_by_seq:
+        shots_by_seq[k].sort(key=lambda i: _natural_key(i["label"]))
+        shots_by_seq[k] = shots_by_seq[k][:MAX_ITEMS]
+
+    tasks_by_shot = {}
+    code_to_id = {code: sid for sid, (_k, code) in shot_ids.items() if code}
+    try:
+        for t in (client.get_tasks_by_project(project_id, actor_user_id=actor_id) or []):
+            if not isinstance(t, dict):
+                continue
+            sid = _int_or_none(t.get("shot_id"))
+            if sid is None or sid not in shot_ids:
+                sid = code_to_id.get(t.get("shotID"))
+            if sid is None or sid not in shot_ids:
+                continue   # この案件のカットに属さぬ task は含めぬ
+            tid = _int_or_none(t.get("id") if t.get("id") is not None else t.get("task_id"))
+            if tid is None:
+                continue
+            bucket = tasks_by_shot.setdefault(sid, {})
+            bucket.setdefault(tid, {"id": tid, "label": str(t.get("name") or t.get("type") or f"Task {tid}")})
+    except Exception:
+        tasks_by_shot = {}
+    tasks_out = {str(sid): list(b.values())[:MAX_ITEMS] for sid, b in tasks_by_shot.items()}
+
+    return _bundle_resp({
+        "scope": "project", "project_id": project_id,
+        "seqs": seqs,
+        "shots": {k: v for k, v in shots_by_seq.items()},
+        "shot_seq": {str(sid): k for sid, (k, _c) in shot_ids.items()},
+        "tasks": tasks_out,
+    })
