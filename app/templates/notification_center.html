@@ -106,7 +106,7 @@
           {% endif %}
           <div class="flex items-center gap-4 mt-2">
             {% if n.when_label %}<span class="text-slate-400 text-xs">{{ n.when_label|e }}</span>{% endif %}
-            {% if n.link is string and ((n.link.startswith('/') and not n.link.startswith('//') and not n.link.startswith('/\\')) or n.link.startswith('http://') or n.link.startswith('https://')) %}<a href="{{ n.link|e }}" class="text-indigo-600 text-xs font-semibold hover:underline">詳細 →</a>{% endif %}
+            {% if n.safe_link %}<a href="{{ n.safe_link|e }}" class="text-indigo-600 text-xs font-semibold hover:underline">詳細 →</a>{% endif %}
           </div>
         </div>
       </div>

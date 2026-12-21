@@ -183,7 +183,7 @@ def test_javascript_and_other_unsafe_links_are_not_rendered(make_client):
         assert f'href="{bad}' not in t, bad
     assert "alert(3)" not in t.replace("&lt;", "")  # 逃がされた題・本文の外には出ぬ
     assert 'onmouseover="alert(4)' not in t
-    assert 'href="/a&#34; onmouseover=&#34;alert(4)"' in t  # 属性破りは " が逃がされ href の中に収まる(無害)
+    assert 'href="/a' not in t  # 属性破りの link は空白を含むゆえ今は張られぬ(cmd_445c)
 
 
 def test_normal_http_and_internal_links_are_rendered(make_client):
@@ -208,3 +208,39 @@ def test_id_cannot_break_out_of_attributes(make_client):
     t = _ctx_groups(make_client(FakeCal(notifs=n))).text
     assert '" onclick="alert(7)' not in t
     assert "onclick=\"alert(7)" not in t
+
+
+# ---- cmd_445c (C1b): link の判定は Python 側(_safe_link) -----------------------------------
+def _link_html(make_client, link):
+    n = [{"id": 50, "title": "リンク試験", "body": "b", "read": False, "created_at": "2026-12-21", "link": link}]
+    return _ctx_groups(make_client(FakeCal(notifs=n))).text
+
+
+@pytest.mark.parametrize("bad", ["/\t/evil.com", "/\n/evil.com", "/\r/evil.com", "/ /x",
+                                 "https://a.com/\n", " /shot/3", " https://a.com", "JaVaScRiPt:alert(1)",
+                                 "/\\evil.com", "//evil.com", "\x7f/x", ""])
+def test_unsafe_link_with_control_chars_is_not_rendered(make_client, bad):
+    t = _link_html(make_client, bad)
+    assert "詳細 →" not in t, repr(bad)
+
+
+def test_safe_links_are_rendered(make_client):
+    assert 'href="/shot/3"' in _link_html(make_client, "/shot/3")
+    assert 'href="https://a.com/?a=1&amp;b=2"' in _link_html(make_client, "https://a.com/?a=1&b=2")
+
+
+def test_dm_notification_has_no_link_and_safe_link_is_none():
+    from app.routers.pages_notifications import _decorate
+    out = _decorate([{"id": "thread_1", "title": "t", "created_at": "2026-12-21"}])
+    assert out[0]["safe_link"] is None
+
+
+def test_onclick_id_is_forceescaped_and_when_label_raw_text_escaped(make_client):
+    n = [{"id": 61, "title": "t", "body": "b", "read": False, "created_at": "<b>x</b>日付ではない"}]
+    t = _ctx_groups(make_client(FakeCal(notifs=n))).text
+    assert "<b>x</b>日付ではない" not in t
+    assert "&lt;b&gt;x&lt;/b&gt;日付ではない" in t
+    n2 = [{"id": 'a"b', "title": "t", "body": "b", "read": False, "created_at": "2026-12-21"}]
+    t2 = _ctx_groups(make_client(FakeCal(notifs=n2))).text
+    assert 'markNotificationRead("a\\"b")' not in t2  # " が属性を閉じる形(forceescape が無い時の出力)
+    assert 'markNotificationRead(&#34;a\\&#34;b&#34;)' in t2

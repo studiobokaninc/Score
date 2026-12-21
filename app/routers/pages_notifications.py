@@ -112,6 +112,21 @@ def _format_when(created_at) -> str:
     return s
 
 
+def _safe_link(link):
+    """cmd_445c: 通知の link を張ってよい時だけ返す(他は None)。
+    制御文字・空白を含む物は不可(ブラウザは URL 中のタブ・改行を捨てるため '/\\t/evil.com' が '//evil.com' になる)。
+    '/' 始まりで '//'・'/\\' 始まりでない内部パス、または http:// https:// のみ可。"""
+    if not isinstance(link, str) or not link:
+        return None
+    if any(ord(c) <= 0x20 or ord(c) == 0x7F for c in link):
+        return None
+    if link.startswith("/"):
+        return None if link.startswith("//") or link.startswith("/\\") else link
+    if link.startswith("http://") or link.startswith("https://"):
+        return link
+    return None
+
+
 def _decorate(notifications: list[dict]) -> list[dict]:
     """Return a fresh list of notifications with category/emoji/icon_bg/when filled in."""
     out = []
@@ -126,6 +141,7 @@ def _decorate(notifications: list[dict]) -> list[dict]:
         d["emoji"] = _emoji_for(n, cat)
         d["icon_bg"] = _icon_bg(n, cat)
         d["when_label"] = _format_when(n.get("created_at"))
+        d["safe_link"] = _safe_link(n.get("link"))
         out.append(d)
     # newest first if created_at is sortable
     out.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
