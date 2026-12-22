@@ -249,7 +249,8 @@ def test_client_fb_accepted_as_internal_qc_is_warned(client, schema, answer, war
     cal.post_retakes.return_value = answer
     r = _post(client, cal, _form(source="client_fb"))
     assert r.status_code == 200 and r.json()["ok"] is True
-    assert (retake_store.CLIENT_FB_AS_INTERNAL_WARNING in r.json()["warnings"]) is warned
+    assert r.json()["source_warning"] == (retake_store.CLIENT_FB_AS_INTERNAL_WARNING if warned else None)
+    assert r.json()["warnings"] == []   # 「処理に失敗」の枠には載せぬ
     assert r.json()["calendar_result"] == answer
 
 
@@ -257,7 +258,31 @@ def test_internal_qc_issue_is_not_warned_about_source(client, schema):
     cal = _cal()
     cal.post_retakes.return_value = {"source": "internal_qc"}
     r = _post(client, cal, _form())
-    assert retake_store.CLIENT_FB_AS_INTERNAL_WARNING not in r.json()["warnings"]
+    assert r.json()["source_warning"] is None
+
+
+def test_source_warning_wording():
+    assert retake_store.CLIENT_FB_AS_INTERNAL_WARNING == (
+        "発令は済みましたが、Calendar では『先方FB』ではなく『社内QC』として登録されました。再送せず、管理者へご連絡ください")
+
+
+def test_source_warning_and_other_warning_are_both_returned(client, schema):
+    cal = _cal()
+    cal.post_retakes.return_value = {"source": "internal_qc"}
+    cal.patch_task.side_effect = RuntimeError("boom")
+    j = _post(client, cal, _form(source="client_fb")).json()
+    assert j["ok"] is True
+    assert j["source_warning"] == retake_store.CLIENT_FB_AS_INTERNAL_WARNING
+    assert len(j["warnings"]) == 1 and "qc_fb" in j["warnings"][0]
+
+
+def test_screen_puts_source_warning_first_and_hides_modal():
+    html = (_TEMPLATES / "director_retake_input.html").read_text(encoding="utf-8")
+    assert "if (warns.length || data.source_warning) {" in html
+    first = html.index("msgs.push(_escapeHtml(data.source_warning))")
+    second = html.index("msgs.push('発令は Calendar へ届きましたが、次の処理に失敗しました: '")
+    assert first < second
+    assert "msgs.join('。')" in html
 
 
 # ── 画面 ─────────────────────────────────────────────────

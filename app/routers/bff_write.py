@@ -500,9 +500,10 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     _cal_source = result.get("source") if isinstance(result, dict) else None
     if _cal_source not in _rs.SOURCES:
         _cal_source = None
-    # F1: 先方FB で送ったのに社内QC として受けた時は黙らせぬ(warnings があれば画面は完了の窓を出さぬ)
-    if _client_fb and _cal_source == _rs.SOURCE_INTERNAL_QC:
-        warnings.append(_rs.CLIENT_FB_AS_INTERNAL_WARNING)
+    # F1: 先方FB で送ったのに社内QC として受けた時は黙らせぬ(画面は完了の窓を出さぬ)。
+    # 発令は済んでおり「処理の失敗」ではないので、warnings とは別の欄で専用の一文を返す。
+    source_warning = (_rs.CLIENT_FB_AS_INTERNAL_WARNING
+                      if _client_fb and _cal_source == _rs.SOURCE_INTERNAL_QC else None)
     if _cal_source and ref_dir is not None:
         try:
             _mp = ref_dir / "meta.json"
@@ -592,7 +593,7 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
         # cmd_419: Calendar への発令は済んでいるため全体は失敗にせず、通知の失敗を画面へ出す。
         notify_error = f"通知(DM/push)に失敗しました({type(e).__name__}: {str(e)[:150]})"
         warnings.append(notify_error)
-    return JSONResponse(content={"ok": True, "retake_id": _retake_id, "client_request_id": _crid, "thread_id": thread_id, "participants": list(participants) if 'participants' in dir() else [], "qc_link": qc_link if 'qc_link' in dir() else "", "push_result": push_result, "sse_result": sse_result, "calendar_result": result, "warnings": warnings, "task_status_error": task_status_error}, headers={"X-Actor-User-Id": actor_id})
+    return JSONResponse(content={"ok": True, "retake_id": _retake_id, "client_request_id": _crid, "thread_id": thread_id, "participants": list(participants) if 'participants' in dir() else [], "qc_link": qc_link if 'qc_link' in dir() else "", "push_result": push_result, "sse_result": sse_result, "calendar_result": result, "warnings": warnings, "source_warning": source_warning, "task_status_error": task_status_error}, headers={"X-Actor-User-Id": actor_id})
 
 
 def _cleanup_retake_dir(d) -> str | None:

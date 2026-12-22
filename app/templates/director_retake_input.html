@@ -776,9 +776,13 @@
             _clientRequestId = null;   // 発令が済んだ: 次の発令は新しい鍵
             _lockSource(false);
             const warns = Array.isArray(data.warnings) ? data.warnings : [];
-            if (warns.length) {
+            if (warns.length || data.source_warning) {
               // QC419A-5: 警告がある時は『発行しました』のモーダルで警告を覆わぬ(モーダルを出さない)
-              _setSubmitStatus('⚠️ 発令は Calendar へ届きましたが、次の処理に失敗しました: ' + warns.map(_escapeHtml).join(' / ') + '(再送せず、担当者へ直接ご連絡ください)', 'text-amber-600 font-bold');
+              // cmd_460: 区分の食い違いは専用の一文を先に出し、他の警告があれば従来の文で続ける
+              const msgs = [];
+              if (data.source_warning) msgs.push(_escapeHtml(data.source_warning));
+              if (warns.length) msgs.push('発令は Calendar へ届きましたが、次の処理に失敗しました: ' + warns.map(_escapeHtml).join(' / ') + '(再送せず、担当者へ直接ご連絡ください)');
+              _setSubmitStatus('⚠️ ' + msgs.join('。'), 'text-amber-600 font-bold');
             } else {
               _setSubmitStatus(`✅ 発行完了 — thread=${data.thread_id||'?'} / push=${(data.push_result||{}).sent||0} / sse=${(data.sse_result||{}).delivered||0}`);
               showRetakeModal((data.calendar_result || {}).source);
