@@ -500,6 +500,9 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     _cal_source = result.get("source") if isinstance(result, dict) else None
     if _cal_source not in _rs.SOURCES:
         _cal_source = None
+    # F1: 先方FB で送ったのに社内QC として受けた時は黙らせぬ(warnings があれば画面は完了の窓を出さぬ)
+    if _client_fb and _cal_source == _rs.SOURCE_INTERNAL_QC:
+        warnings.append(_rs.CLIENT_FB_AS_INTERNAL_WARNING)
     if _cal_source and ref_dir is not None:
         try:
             _mp = ref_dir / "meta.json"

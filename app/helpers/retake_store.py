@@ -161,6 +161,7 @@ SOURCE_VALUE: str | None = None
 SOURCE_INTERNAL_QC = "internal_qc"
 SOURCE_CLIENT_FB = "client_fb"
 SOURCES = (SOURCE_INTERNAL_QC, SOURCE_CLIENT_FB)
+CLIENT_FB_AS_INTERNAL_WARNING = "Calendar では社内QC として登録されました"
 CLIENT_FB_DENIED_DETAIL = ("先方FBを登録する権限がありません(管理者か、先方FB登録役の方のみ登録できます)。"
                            "発令はしておりません。入力はそのまま残してあります")
 CLIENT_FB_REFUSED_DETAIL = "Calendar が先方FBの登録を認めませんでした(登録できるのは管理者か、先方FB登録役の方のみです)"

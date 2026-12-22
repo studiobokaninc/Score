@@ -710,6 +710,11 @@
       }
       _getClientRequestId();
 
+      // cmd_460: 二重を防ぐ鍵は (区分, 発令番号)。届いたか分からぬ間は、区分を替えた再送を止める
+      function _lockSource(lock) {
+        document.querySelectorAll('input[name="source"]').forEach(el => { el.disabled = lock && !el.checked; });
+      }
+
       async function submitRetake() {
         const btn = document.getElementById('retake-submit-btn');
         const orig = btn.textContent;
@@ -769,20 +774,20 @@
           // cmd_419: HTTP 200 でも ok:false なら発行完了を出さぬ。理由を示し、入力を残して再送可にする。
           if (resp.ok && data.ok !== false) {
             _clientRequestId = null;   // 発令が済んだ: 次の発令は新しい鍵
+            _lockSource(false);
             const warns = Array.isArray(data.warnings) ? data.warnings : [];
             if (warns.length) {
               // QC419A-5: 警告がある時は『発行しました』のモーダルで警告を覆わぬ(モーダルを出さない)
               _setSubmitStatus('⚠️ 発令は Calendar へ届きましたが、次の処理に失敗しました: ' + warns.map(_escapeHtml).join(' / ') + '(再送せず、担当者へ直接ご連絡ください)', 'text-amber-600 font-bold');
             } else {
               _setSubmitStatus(`✅ 発行完了 — thread=${data.thread_id||'?'} / push=${(data.push_result||{}).sent||0} / sse=${(data.sse_result||{}).delivered||0}`);
-              showRetakeModal();
+              showRetakeModal((data.calendar_result || {}).source);
             }
           } else if (data.stage === 'calendar_unknown') {
             // QC419A-1: 届いたか不明。二重発令の恐れを文で示す(再送ボタンは出す)
             // cmd_427b: 新方式(idempotent_resend)は同じ鍵で再送するので二重にならぬ。鍵は保つ。
             if (data.idempotent_resend) {
-              // cmd_460: 二重を防ぐ鍵は (区分, 発令番号)。区分を替えて再送すると別の発令になるゆえ固定する
-              document.querySelectorAll('input[name="source"]').forEach(el => { el.disabled = !el.checked; });
+              _lockSource(true);
               _setSubmitStatus('⚠️ ' + _escapeHtml(data.detail || '') + '(入力はそのまま残してあります。もう一度「発行」を押してください)', 'text-amber-600 font-bold');
             } else {
               _setSubmitStatus('⚠️ ' + _escapeHtml(data.detail || '') + '(Calendar が受け取っていた場合、再送すると二重に発令される恐れがあります。入力はそのまま残してあります)', 'text-amber-600 font-bold');
@@ -799,15 +804,18 @@
           } else if (data.stage === 'calendar_conflict' || data.renew_client_request_id) {
             // cmd_427b: 同じ発令番号で内容違い(409)。理由を平明に出し、次の送信は新しい鍵で(新規の発令として)
             _clientRequestId = null;
+            _lockSource(false);   // 次は新しい発令番号ゆえ、区分を選び直せる
             _setSubmitStatus('❌ ' + _escapeHtml(data.detail || '') + '', 'text-rose-600 font-bold');
             btn.disabled = false; btn.textContent = orig;
           } else {
+            if (resp.status >= 500 && !data.stage) _lockSource(true);   // 届いたか分からぬ
             const why = data.detail || data.error || ('HTTP ' + resp.status);
             const stage = data.stage ? `[${_escapeHtml(data.stage)}] ` : '';
             _setSubmitStatus('❌ 発行できませんでした: ' + stage + _escapeHtml(typeof why === 'string' ? why : JSON.stringify(why)) + '(入力はそのまま残してあります。直して再送できます)', 'text-rose-600 font-bold');
             btn.disabled = false; btn.textContent = orig;
           }
         } catch (e) {
+          _lockSource(true);   // 通信が切れた: Calendar へ届いたか分からぬ
           _setSubmitStatus('❌ 通信に失敗しました: ' + _escapeHtml(e.message) + '(入力はそのまま残してあります。再送できます)', 'text-rose-600 font-bold');
           btn.disabled = false; btn.textContent = orig;
         }
@@ -866,7 +874,7 @@
     function openLanguageModal() {
       document.getElementById('language-modal').classList.remove('hidden');
     }
-    function showRetakeModal() {
+    function showRetakeModal(calSource) {
       // 殿御命 2026-06-09: 提出した期日・優先度をモーダルに反映 (ハードコード撤廃)
       try {
         const due = (document.getElementById('retake-due-date') || {}).value || '';
@@ -874,7 +882,9 @@
         if (dueEl) dueEl.textContent = due || '(未指定)';
         const moSrc = document.getElementById('modal-source');
         const chosen = document.querySelector('input[name="source"]:checked');
-        if (moSrc && chosen) moSrc.textContent = chosen.value === 'client_fb' ? '先方FB' : '社内QC';
+        // 先方FB は Calendar の応答が client_fb と言った時だけ、そのまま『先方FB』と出す
+        if (moSrc && chosen) moSrc.textContent = chosen.value !== 'client_fb' ? '社内QC'
+          : (calSource === 'client_fb' ? '先方FB' : '先方FB(Calendar の登録は未確認)');
         const pvPrio = document.getElementById('pv-priority');
         const moPrio = document.getElementById('modal-priority');
         if (pvPrio && moPrio) moPrio.textContent = pvPrio.textContent;

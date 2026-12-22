@@ -238,6 +238,28 @@ def test_retake_view_shows_source_only_from_calendar_answer(client, monkeypatch,
         assert f'<p class="font-bold">{label}</p>' in html
 
 
+# ── 応答の区分が client_fb でない時は知らせる ─────────────
+@pytest.mark.parametrize("answer,warned", [
+    ({"source": "internal_qc"}, True),
+    ({"source": "client_fb"}, False),
+    ({"ok": True}, False),   # source が無い時は警告せず、画面の窓が『未確認』と出す
+])
+def test_client_fb_accepted_as_internal_qc_is_warned(client, schema, answer, warned):
+    cal = _cal()
+    cal.post_retakes.return_value = answer
+    r = _post(client, cal, _form(source="client_fb"))
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert (retake_store.CLIENT_FB_AS_INTERNAL_WARNING in r.json()["warnings"]) is warned
+    assert r.json()["calendar_result"] == answer
+
+
+def test_internal_qc_issue_is_not_warned_about_source(client, schema):
+    cal = _cal()
+    cal.post_retakes.return_value = {"source": "internal_qc"}
+    r = _post(client, cal, _form())
+    assert retake_store.CLIENT_FB_AS_INTERNAL_WARNING not in r.json()["warnings"]
+
+
 # ── 画面 ─────────────────────────────────────────────────
 def test_input_screen_defaults_to_internal_qc_and_sends_source_only_for_client_fb():
     html = (_TEMPLATES / "director_retake_input.html").read_text(encoding="utf-8")
@@ -245,3 +267,12 @@ def test_input_screen_defaults_to_internal_qc_and_sends_source_only_for_client_f
     assert 'name="source" value="client_fb" autocomplete="off"' in html
     assert "if (d.source === 'client_fb') fd.append('source', d.source);" in html
     assert html.count("fd.append('source'") == 1
+
+
+def test_input_screen_modal_and_lock_follow_the_answer():
+    html = (_TEMPLATES / "director_retake_input.html").read_text(encoding="utf-8")
+    assert "showRetakeModal((data.calendar_result || {}).source);" in html
+    assert "先方FB(Calendar の登録は未確認)" in html
+    assert "if (resp.status >= 500 && !data.stage) _lockSource(true);" in html
+    assert html.count("_lockSource(true)") == 3    # calendar_unknown・stage の無い 5xx・通信断
+    assert html.count("_lockSource(false)") == 2   # 409 の後・発令が済んだ後
