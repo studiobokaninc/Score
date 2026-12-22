@@ -491,7 +491,7 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
         cleanup_err = _cleanup_retake_dir(ref_dir) if (ref_dir is not None and not _reused_dir) else None
         content = {"ok": False, "stage": "calendar_post", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id}
         if _client_fb and _rs.calendar_status(_e) == 403:
-            content["detail"] = f'{_rs.CLIENT_FB_DENIED_DETAIL}({content["detail"]})'
+            content["detail"] = f'{_rs.CLIENT_FB_REFUSED_DETAIL}({content["detail"]})'
         if cleanup_err:
             content["cleanup_error"] = cleanup_err
         return JSONResponse(content=content, status_code=502)

@@ -163,6 +163,7 @@ SOURCE_CLIENT_FB = "client_fb"
 SOURCES = (SOURCE_INTERNAL_QC, SOURCE_CLIENT_FB)
 CLIENT_FB_DENIED_DETAIL = ("先方FBを登録する権限がありません(管理者か、先方FB登録役の方のみ登録できます)。"
                            "発令はしておりません。入力はそのまま残してあります")
+CLIENT_FB_REFUSED_DETAIL = "Calendar が先方FBの登録を認めませんでした(登録できるのは管理者か、先方FB登録役の方のみです)"
 CLIENT_FB_UNVERIFIED_DETAIL = ("先方FBを登録する権限を Calendar で確かめられませんでした。"
                                "発令はしておりません。入力はそのまま残してあります。時間をおいて再送してください")
 CLIENT_FB_TARGET_DETAIL = ("先方FBの発令には、対象の task と版(素材)が必要です。この画面ではどちらかが決まっていないため、"

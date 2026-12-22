@@ -192,7 +192,7 @@ def test_calendar_403_for_client_fb_shows_reason_and_does_not_retry(client, sche
     cal.post_retakes.side_effect = _err(403)
     r = _post(client, cal, _form(source="client_fb"))
     assert r.status_code == 502
-    assert retake_store.CLIENT_FB_DENIED_DETAIL in r.json()["detail"]
+    assert retake_store.CLIENT_FB_REFUSED_DETAIL in r.json()["detail"]
     assert cal.post_retakes.call_count == 1
     assert _saved_dirs() == []
 
