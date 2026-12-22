@@ -204,3 +204,28 @@ def test_bare_list_response():
     assert fetch_cut_rows(mc, 115, "7") == ([_row(1)], None)
     mc.get_cut_status_by_shot.return_value = [_row(n) for n in range(200)]
     assert fetch_cut_rows(mc, 115, "7")[1] == "partial"
+
+
+@pytest.mark.parametrize("mine,after,expected", [
+    ("qc_fb", "wt", "fb"),
+    ("wip", "wt", "wip"),
+    ("ap", "wip", "wait"),
+    ("ap", "client_ap", "done"),
+    ("ap", "omit", "done"),
+    ("ap", None, None),
+    (None, "wt", None),
+])
+def test_four_categories(mine, after, expected):
+    row = _row(1)
+    row["stages"][1]["task_status"] = mine
+    row["stages"][0]["task_status"] = after
+    built = build_rows([row], [{"id": 11, "assigned_to": 7}], {})[0]
+    assert built["cats"] == (f"7:{expected}" if expected else "")
+
+
+def test_category_filter_is_rendered(web):
+    html = _get(web, _client([{"rows": [_row(1)]}]))
+    for label in ("自分のFB対応", "後段コンプ依頼中", "自分の進行中", "AP・出荷済"):
+        assert label in html
+    assert 'data-cats="7:wait"' in html
+    assert "境が粗くなります" in html

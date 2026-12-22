@@ -4,6 +4,8 @@
 欄名が会議室の投稿(12/22 17:19・18:24・18:25)で確かめられていないものは、候補名を順に見て、どれも無ければ『不明』。
 """
 
+from app.helpers.task_status import COMPLETED_STATUSES
+
 UNKNOWN = "不明"
 PAGE_LIMIT = 200
 MAX_PAGES = 20
@@ -143,6 +145,51 @@ def _stages(row: dict, assignees: dict, names: dict) -> list:
     return out
 
 
+# 現場要望の四つの区分け(12/22 16:43)。外す時はこの節と templates の #cv-cats を除く
+CATEGORIES = (("fb", "自分のFB対応"), ("wait", "後段コンプ依頼中"), ("wip", "自分の進行中"), ("done", "AP・出荷済"))
+
+
+def _after(stages: list, own: list) -> list:
+    """自分の工程より後ろの工程。辺を辿り、辺の無い工程だけは Calendar の order で見る。"""
+    nxt: dict = {}
+    linked: set = set()
+    for s in stages:
+        for d in s["downstream"]:
+            nxt.setdefault(s["task_id"], set()).add(d)
+            linked.update((s["task_id"], d))
+        for d in s["depends_on"]:
+            nxt.setdefault(d, set()).add(s["task_id"])
+            linked.update((s["task_id"], d))
+    reach: set = set()
+    queue = [s["task_id"] for s in own]
+    while queue:
+        for n in nxt.get(queue.pop(), ()):
+            if n not in reach:
+                reach.add(n)
+                queue.append(n)
+    orders = [s["order"] for s in own if s["order"] is not None]
+    return [s for s in stages if s not in own and (
+        s["task_id"] in reach
+        or (s["task_id"] not in linked and s["order"] is not None and orders and s["order"] > min(orders)))]
+
+
+def categorize(stages: list, uid: str):
+    """uid から見たカットの区分け。状態が不明で決められない時は None(推して分けない)。"""
+    own = [s for s in stages if s["assignee_id"] == uid and s["status"] != "omit"]
+    if not own:
+        return None
+    if any(s["status"] == "qc_fb" for s in own):
+        return "fb"
+    if any(s["status"] not in COMPLETED_STATUSES and s["status"] != UNKNOWN for s in own):
+        return "wip"
+    if any(s["status"] == UNKNOWN for s in own):
+        return None
+    after = [s for s in _after(stages, own) if s["status"] != "omit"]
+    if any(s["status"] not in COMPLETED_STATUSES and s["status"] != UNKNOWN for s in after):
+        return "wait"
+    return None if any(s["status"] == UNKNOWN for s in after) else "done"
+
+
 def build_rows(rows: list, tasks: list, names: dict) -> list:
     """Calendar の行(受け取った順のまま)を画面の行へ。担当者は案件の task 一覧を task id で突き合わせる。"""
     assignees: dict = {}
@@ -178,4 +225,6 @@ def build_rows(rows: list, tasks: list, names: dict) -> list:
             "open_cards": _open_cards(r),
             "assignee_ids": sorted({s["assignee_id"] for s in stages if s["assignee_id"]}),
         })
+        cats = {u: categorize(stages, u) for u in out[-1]["assignee_ids"]}
+        out[-1]["cats"] = " ".join(f"{u}:{c}" for u, c in cats.items() if c)
     return out

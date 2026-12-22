@@ -6,7 +6,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.adapters.calendar_factory import get_calendar_client
 from app.deps import get_actor_id, get_actor_project_role
-from app.helpers.cut_view import build_rows, fetch_cut_rows
+from app.helpers.cut_view import CATEGORIES, build_rows, fetch_cut_rows
 from app.helpers.project_resolver import resolve_project_name
 from app.routers.pages_project_detail import httpx_get_users
 
@@ -66,6 +66,7 @@ def get_cut_view(project_id: int, request: Request, actor_id: str = Depends(get_
             "my_cuid": actor_id,
             "rows": rows,
             "people": people,
+            "categories": CATEGORIES,
             "my_cuts": counts.get(str(actor_id), 0),
             "tasks_ok": tasks_ok,
             "error": _ERRORS.get(error),

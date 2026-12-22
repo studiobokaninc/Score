@@ -48,7 +48,16 @@
       {% endif %}
     </div>
 
-    <p id="cv-empty" class="hidden text-sm text-slate-500 bg-white/60 rounded-2xl px-4 py-3 mb-3">担当のカットはありません。「全カット」で全体を見られます。</p>
+    {% if tasks_ok %}
+    <div id="cv-cats" class="hidden flex flex-wrap items-center gap-2 mb-1 text-xs">
+      <span class="text-slate-500">区分:</span>
+      <button type="button" data-cat="" class="cv-cat rounded-full px-3 py-1 border">すべて</button>
+      {% for key, label in categories %}<button type="button" data-cat="{{ key }}" class="cv-cat rounded-full px-3 py-1 border">{{ label }}</button>{% endfor %}
+    </div>
+    <p id="cv-cats-note" class="hidden text-[11px] text-slate-500 mb-3">区分は工程の状態から分けた目安です。球と出荷の記録が空の間は境が粗くなります。</p>
+    {% endif %}
+
+    <p id="cv-empty" class="hidden text-sm text-slate-500 bg-white/60 rounded-2xl px-4 py-3 mb-3">該当するカットはありません。「全カット」で全体を見られます。</p>
 
     <div class="bg-white/60 border border-white/60 rounded-3xl shadow-xl p-3 overflow-x-auto shrink-0">
       <table class="w-full text-xs text-slate-700">
@@ -65,7 +74,7 @@
         </thead>
         <tbody>
           {% for r in rows %}
-          <tr class="cv-row border-b border-slate-100 align-top" data-assignees="{{ r.assignee_ids|join(' ') }}">
+          <tr class="cv-row border-b border-slate-100 align-top" data-assignees="{{ r.assignee_ids|join(' ') }}" data-cats="{{ r.cats }}">
             <td class="p-2 whitespace-nowrap font-bold" translate="no">
               {% if r.shot_id is not none %}<a class="text-indigo-600 hover:underline" href="/shot/{{ r.shot_id }}?project_id={{ project_id }}">{{ r.seq_code }} / {{ r.shot_code }}</a>
               {% else %}{{ r.seq_code }} / {{ r.shot_code }}{% endif %}
@@ -144,10 +153,25 @@
       });
     }
 
+    var catBox = document.getElementById('cv-cats');
+    var catNote = document.getElementById('cv-cats-note');
+    var catButtons = Array.prototype.slice.call(document.querySelectorAll('.cv-cat'));
+    var current = '', currentButton = null, cat = '';
+
+    function paint(b, on){
+      ['bg-indigo-600', 'text-white', 'border-indigo-600'].forEach(function(c){ b.classList.toggle(c, on); });
+      ['bg-white', 'text-slate-700', 'border-slate-300'].forEach(function(c){ b.classList.toggle(c, !on); });
+    }
+
     function show(uid, button){
+      if (uid !== current) cat = '';
+      current = uid; currentButton = button;
+      if (catBox) { catBox.classList.toggle('hidden', !uid); catNote.classList.toggle('hidden', !uid); }
+      catButtons.forEach(function(b){ paint(b, b.getAttribute('data-cat') === cat); });
       var shown = 0;
       rows.forEach(function(r){
         var ok = !uid || words(r, 'data-assignees').indexOf(uid) >= 0;
+        if (ok && cat) ok = words(r, 'data-cats').indexOf(uid + ':' + cat) >= 0;
         r.classList.toggle('hidden', !ok);
         mark(r, uid || me);
         if (ok) shown++;
@@ -155,12 +179,13 @@
       if (empty) empty.classList.toggle('hidden', shown > 0);
       [mine, all].forEach(function(b){
         if (!b) return;
-        var on = b === button;
-        ['bg-indigo-600', 'text-white', 'border-indigo-600'].forEach(function(c){ b.classList.toggle(c, on); });
-        ['bg-white', 'text-slate-700', 'border-slate-300'].forEach(function(c){ b.classList.toggle(c, !on); });
+        paint(b, b === button);
       });
     }
 
+    catButtons.forEach(function(b){
+      b.addEventListener('click', function(){ cat = b.getAttribute('data-cat'); show(current, currentButton); });
+    });
     if (mine) mine.addEventListener('click', function(){ if (person) person.value = ''; show(me, mine); });
     all.addEventListener('click', function(){ if (person) person.value = ''; show('', all); });
     if (person) person.addEventListener('change', function(){
