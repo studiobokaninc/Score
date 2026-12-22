@@ -368,6 +368,7 @@ def get_meeting_detail(meeting_id: int, request: Request, actor_id: str = Depend
             "user": user, "active": "",
             "meeting": meeting,
             "meeting_id": meeting_id,
+            "my_cuid": actor_id,
             "project_name": project_name,
             "demo_mode": os.getenv("CALENDAR_MOCK", "0") == "1",
         },
@@ -494,6 +495,8 @@ def get_goodbye(request: Request, actor_id: str = Depends(get_actor_id)):
     # 退勤完了 → 自動ログアウト (score_token cookie 削除・session 終了)
     # 殿御指示 2026-05-22: /goodbye 到達 = 既にログアウト状態であるべき
     response.delete_cookie(key="score_token", path="/")
+    # cmd_447: 退勤したら、ブラウザへ保存してあるパンくずの一覧を次の頁で消させる目印(中身は無い)
+    response.set_cookie("bc_purge", "1", httponly=False, samesite="lax", path="/", secure=False, max_age=600)
     return response
 
 

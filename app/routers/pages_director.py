@@ -159,6 +159,7 @@ def get_director_retake_input(
         request=request, name="director_retake_input.html",
         context={
             "role": role, "active": "director",
+            "my_cuid": actor_id,
             "demo_mode": os.getenv("CALENDAR_MOCK", "0") == "1",
             "user": user,
             "shots": shots,
