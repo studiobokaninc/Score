@@ -221,6 +221,29 @@ def _notify_thread(client, actor_id: str, participants: list[int], sender_cuid_i
     return thread_id, push_result, sse_result
 
 
+def _client_fb_denial(client, actor_id: str) -> str | None:
+    """cmd_460: 先方FB を登録してよいのは、名乗る本人が admin か can_register_client_fb の時のみ。
+    Score は管理者の資格で送るため Calendar の検めは本人に掛からぬ事がある。ここで本人を確かめる。
+    通れば None、通さぬ時は画面に出す理由を返す(確かめられぬ時も通さぬ)。"""
+    from app.helpers import retake_store as _rs460
+    from app.adapters.calendar_client import _to_calendar_uid
+    try:
+        uid = int(_to_calendar_uid(actor_id))
+        for u in client.get_users(actor_user_id=actor_id) or []:
+            if not isinstance(u, dict) or _rs460.to_int(u.get("id") or u.get("user_id")) != uid:
+                continue
+            if u.get("is_active") is False:
+                return _rs460.CLIENT_FB_DENIED_DETAIL
+            if u.get("role") == "admin" or u.get("can_register_client_fb") is True:
+                return None
+            if "can_register_client_fb" not in u:
+                return _rs460.CLIENT_FB_UNVERIFIED_DETAIL
+            return _rs460.CLIENT_FB_DENIED_DETAIL
+    except Exception:
+        pass
+    return _rs460.CLIENT_FB_UNVERIFIED_DETAIL
+
+
 @router.post("/api/bff/retakes")
 async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
     """殿御命 2026-06-05: Retake 発行 + SHOT thread に「🔁 Retake 発令」 投稿 (multipart 対応)"""
@@ -286,12 +309,25 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
         else:
             _crid = _rs.new_client_request_id()
 
+    # cmd_460: 画面の source は Calendar へ素通しにせず一旦抜く。先方FB の時だけ後で足す。
+    _raw_source = body.pop("source", None)
+    _client_fb = _raw_source == _rs.SOURCE_CLIENT_FB
+
     # cmd_141: Retake(差戻し)発行は判定権限アクター限定 (既存 UI ゲートの server 側実装)
     # cmd_419: 保存より前に検査する(403 の時は何も残さぬ)。
     _require_qc_judge_authority(actor_id, task_id=task_id, shot_id=shot_id)
 
     if _crid_bad:
         return JSONResponse(content={"ok": False, "stage": "validate", "detail": "発令番号(client_request_id)の形式が不正です。画面を開き直してください"}, status_code=400)
+
+    if _raw_source not in (None, "") and _raw_source not in _rs.SOURCES:
+        return JSONResponse(content={"ok": False, "stage": "validate", "detail": "区分(source)の値が不正です。画面を開き直してください"}, status_code=400)
+    if _client_fb:
+        _deny = _client_fb_denial(client, actor_id)
+        if _deny:
+            return JSONResponse(content={"ok": False, "stage": "client_fb_permission", "detail": _deny}, status_code=403)
+        if (task_id or 0) <= 0 or (asset_id or 0) <= 0:
+            return JSONResponse(content={"ok": False, "stage": "client_fb_target", "detail": _rs.CLIENT_FB_TARGET_DETAIL}, status_code=422)
 
     # cmd_427b: v2 の Calendar は実在の整数の shot_id を必須とし、0 は 422。ショットの無い task の発令は
     # Calendar へ送る前に止め、理由を平明に出す。保存の前なので控えの残骸も二重発令も生まぬ(入力は画面に残る)。
@@ -418,6 +454,7 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
                 "ref_docs": saved["doc"],
                 "submitted_at": __import__("datetime").datetime.now().isoformat(),
                 "submitted_by": actor_id,
+                **({"source": _rs.SOURCE_CLIENT_FB} if _client_fb else {}),
             }, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as _e:
             if not _reused_dir:
@@ -425,6 +462,9 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
             return JSONResponse(content={"ok": False, "stage": "save", "detail": f"控えの保存に失敗しました: {type(_e).__name__}: {str(_e)[:120]}"}, status_code=500)
 
     cal_body = _rs.build_calendar_body_v2(body, paints, _crid) if _v2 else _rs.build_calendar_body(body, paints)
+    if _client_fb:
+        cal_body["source"] = _rs.SOURCE_CLIENT_FB
+        cal_body["asset_id"] = asset_id   # client_fb は asset_id(か無い理由)が必須。v2 の組み立ては載せぬゆえ足す
     try:
         result = client.post_retakes(cal_body, actor_user_id=actor_id) if hasattr(client, "post_retakes") else {}
     except Exception as _e:
@@ -450,9 +490,24 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
             return JSONResponse(content=_c409, status_code=409)
         cleanup_err = _cleanup_retake_dir(ref_dir) if (ref_dir is not None and not _reused_dir) else None
         content = {"ok": False, "stage": "calendar_post", "detail": _rs.describe_calendar_error(_e), "retake_id": _retake_id}
+        if _client_fb and _rs.calendar_status(_e) == 403:
+            content["detail"] = f'{_rs.CLIENT_FB_DENIED_DETAIL}({content["detail"]})'
         if cleanup_err:
             content["cleanup_error"] = cleanup_err
         return JSONResponse(content=content, status_code=502)
+
+    # cmd_460: 発令済みの表示に出す区分は Calendar の応答の値を使う(無ければ残さぬ=出さぬ)。
+    _cal_source = result.get("source") if isinstance(result, dict) else None
+    if _cal_source not in _rs.SOURCES:
+        _cal_source = None
+    if _cal_source and ref_dir is not None:
+        try:
+            _mp = ref_dir / "meta.json"
+            _meta = _json_m.loads(_mp.read_text(encoding="utf-8"))
+            _meta["calendar_source"] = _cal_source
+            _mp.write_text(_json_m.dumps(_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as _e:
+            print(f"[cmd_460] 控えへの区分の記録に失敗: {type(_e).__name__}", flush=True)
 
     # cmd_075 (2026-07-08): TaskStatus 新19値対応 — retake 発令 → 'qc_fb' (社内フィードバック) に PATCH
     # cmd_419: 失敗を握りつぶさず結果(warnings)に載せ、画面へ出す。
@@ -504,6 +559,8 @@ async def post_retakes(request: Request, actor_id: str = Depends(get_actor_id)):
             "",
             f"優先度: {priority} / 期日: {due_date or '(未指定)'}",
         ]
+        if _cal_source == _rs.SOURCE_CLIENT_FB:
+            lines.append("区分: 先方FB")
         if direction: lines.append(f"全体方針: {direction[:300]}")
         if markers_list: lines.append(f"マーカー: {len(markers_list)} 点 ({', '.join(markers_list[:5])})")
         if comments_list:

@@ -95,6 +95,12 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
       <!-- メタ情報 -->
       <div class="bg-white/60 backdrop-blur-xl border border-white/80 rounded-3xl shadow-xl p-5">
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+          {% if latest_meta.calendar_source in ("internal_qc", "client_fb") %}
+          <div>
+            <p class="text-[10px] font-black text-slate-500 mb-1">区分</p>
+            <p class="font-bold">{{ '先方FB' if latest_meta.calendar_source == 'client_fb' else '社内QC' }}</p>
+          </div>
+          {% endif %}
           <div>
             <p class="text-[10px] font-black text-slate-500 mb-1">優先度</p>
             <p class="font-bold {% if latest_meta.priority == 'high' %}text-rose-600{% elif latest_meta.priority == 'mid' %}text-amber-600{% else %}text-emerald-600{% endif %}">

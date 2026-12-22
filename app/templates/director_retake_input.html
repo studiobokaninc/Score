@@ -518,6 +518,20 @@
       <!-- ⑥ 優先度・期日・通知先 -->
       <div class="bg-white/40 backdrop-blur-xl border border-white/60 rounded-3xl shadow-xl p-5 flex flex-col gap-4">
 
+        <!-- cmd_460: 区分。既定は社内QC(送る中身は従来どおり)。先方FBの時だけ source=client_fb を足す -->
+        <div>
+          <p class="text-xs font-black text-slate-500 mb-2">区分</p>
+          <div class="flex gap-4">
+            <label class="flex items-center gap-1.5 cursor-pointer text-sm font-bold text-slate-700">
+              <input type="radio" name="source" value="internal_qc" checked autocomplete="off" class="accent-purple-600" /> 社内QC
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer text-sm font-bold text-slate-700">
+              <input type="radio" name="source" value="client_fb" autocomplete="off" class="accent-purple-600" /> 先方FB
+            </label>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-1">先方FB は、管理者か先方FB登録役の方のみ発令できます。</p>
+        </div>
+
         <!-- 優先度 -->
         <div>
           <p class="text-xs font-black text-slate-500 mb-2">優先度</p>
@@ -569,6 +583,7 @@
           <div class="flex gap-2"><span class="font-bold text-slate-500 w-20">コメント:</span><span id="pv-comments" class="flex-1">0 件</span></div>
           <div class="flex gap-2"><span class="font-bold text-slate-500 w-20">全体方針:</span><span id="pv-direction" class="flex-1 italic text-slate-400">未入力</span></div>
           <div class="flex gap-2"><span class="font-bold text-slate-500 w-20">参考素材:</span><span id="pv-refs" class="flex-1">添付なし</span></div>
+          <div class="flex gap-2"><span class="font-bold text-slate-500 w-20">区分:</span><span id="pv-source" class="font-bold">社内QC</span></div>
           <div class="flex gap-2"><span class="font-bold text-slate-500 w-20">優先度:</span><span id="pv-priority" class="font-bold">🔴 高</span></div>
           <div class="flex gap-2"><span class="font-bold text-slate-500 w-20">期日:</span><span id="pv-due">-</span></div>
           <div class="flex gap-2"><span class="font-bold text-slate-500 w-20">通知先:</span><span id="pv-notify" class="flex-1">自動 (担当 + PM + Director)</span></div>
@@ -610,7 +625,8 @@
         const refImgs = (window._refFiles?.img || []).map(f => f.name);
         const refVideos = (window._refFiles?.video || []).map(f => f.name);
         const refDocs = (window._refFiles?.doc || []).map(f => f.name);
-        return { markers, comments, paints, paintOnlyCount, direction, priority, due, refUrl, refImgs, refVideos, refDocs };
+        const source = document.querySelector('input[name="source"]:checked')?.value || 'internal_qc';
+        return { source, markers, comments, paints, paintOnlyCount, direction, priority, due, refUrl, refImgs, refVideos, refDocs };
       }
       function renderPreview() {
         const d = _collectRetakeData();
@@ -632,6 +648,7 @@
         document.getElementById('pv-priority').textContent = d.priority === 'high' ? '🔴 高' : (d.priority === 'mid' ? '🟡 中' : '🟢 低');
         document.getElementById('pv-priority').className = 'font-bold ' + (d.priority === 'high' ? 'text-rose-600' : (d.priority === 'mid' ? 'text-amber-600' : 'text-emerald-600'));
         document.getElementById('pv-due').textContent = d.due || '-';
+        document.getElementById('pv-source').textContent = d.source === 'client_fb' ? '先方FB' : '社内QC';
       }
       function _escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
@@ -641,6 +658,7 @@
         if (el) el.addEventListener('input', renderPreview);
       });
       document.querySelectorAll('input[name="priority"]').forEach(el => el.addEventListener('change', renderPreview));
+      document.querySelectorAll('input[name="source"]').forEach(el => el.addEventListener('change', renderPreview));
       // file 選択 / drag-drop 後にも update
       const _origOnFileSelected = window.onFileSelected;
       window.onFileSelected = function(kind, files) {
@@ -738,6 +756,7 @@
         fd.append('priority', d.priority);
         fd.append('due_date', d.due);
         fd.append('reference_url', d.refUrl);
+        if (d.source === 'client_fb') fd.append('source', d.source);   // 社内QC は送らぬ(従来と同じ中身)
         (window._refFiles?.img || []).forEach((f,i) => fd.append('ref_img_' + i, f));
         (window._refFiles?.video || []).forEach((f,i) => fd.append('ref_video_' + i, f));
         (window._refFiles?.doc || []).forEach((f,i) => fd.append('ref_doc_' + i, f));
@@ -762,6 +781,8 @@
             // QC419A-1: 届いたか不明。二重発令の恐れを文で示す(再送ボタンは出す)
             // cmd_427b: 新方式(idempotent_resend)は同じ鍵で再送するので二重にならぬ。鍵は保つ。
             if (data.idempotent_resend) {
+              // cmd_460: 二重を防ぐ鍵は (区分, 発令番号)。区分を替えて再送すると別の発令になるゆえ固定する
+              document.querySelectorAll('input[name="source"]').forEach(el => { el.disabled = !el.checked; });
               _setSubmitStatus('⚠️ ' + _escapeHtml(data.detail || '') + '(入力はそのまま残してあります。もう一度「発行」を押してください)', 'text-amber-600 font-bold');
             } else {
               _setSubmitStatus('⚠️ ' + _escapeHtml(data.detail || '') + '(Calendar が受け取っていた場合、再送すると二重に発令される恐れがあります。入力はそのまま残してあります)', 'text-amber-600 font-bold');
@@ -798,6 +819,7 @@
       <div class="text-5xl mb-4">✅</div>
       <h2 class="text-xl font-black text-slate-800 mb-2">リテイクを発行しました</h2>
       <p class="text-sm text-slate-500 mb-1">通知先: <span class="font-bold text-slate-700"><span translate="no">{{ assignee_name or '担当者' }}</span> / 自動: <span translate="no">PM ・ Director</span></span></p>
+      <p class="text-sm text-slate-500 mb-1">区分: <span id="modal-source" class="font-bold text-slate-700">社内QC</span></p>
       <p class="text-sm text-slate-500 mb-1">優先度: <span id="modal-priority" class="font-bold text-rose-600">🔴 高</span></p>
       <p class="text-sm text-slate-500 mb-6">期日: <span id="modal-due" class="font-bold text-slate-700">-</span></p>
       {# cmd_155 (2026-07-30・殿御命): QC_FB詳細(embed)からの発行時は「QCビューアに戻る」
@@ -846,6 +868,9 @@
         const due = (document.getElementById('retake-due-date') || {}).value || '';
         const dueEl = document.getElementById('modal-due');
         if (dueEl) dueEl.textContent = due || '(未指定)';
+        const moSrc = document.getElementById('modal-source');
+        const chosen = document.querySelector('input[name="source"]:checked');
+        if (moSrc && chosen) moSrc.textContent = chosen.value === 'client_fb' ? '先方FB' : '社内QC';
         const pvPrio = document.getElementById('pv-priority');
         const moPrio = document.getElementById('modal-priority');
         if (pvPrio && moPrio) moPrio.textContent = pvPrio.textContent;
