@@ -158,7 +158,7 @@ def test_notification_center_skips_thread_only_advanced_by_self(cli, monkeypatch
     from app.routers import pages_notifications as pn
     c = cli.h["c"]
     c.get_me = lambda actor_user_id=None: {"id": ME, "name": "me"}
-    c.get_notifications = lambda actor_user_id=None: []
+    c.get_my_notifications = lambda actor_user_id=None: []
     c.get_messages = lambda actor_user_id=None: []
     monkeypatch.setattr(pn, "get_calendar_client", lambda: c)
     c.other_posts()

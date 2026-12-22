@@ -1017,16 +1017,9 @@ class MockCalendarClient(CalendarClient):
 
     # ── 22+4 件 未実装 API の mock (actor filter 対応) ──
     def get_notifications(self, actor_user_id: str | None = None) -> list[dict]:
-        """actor 宛 notification のみ返す (user_id == actor)。"""
-        state = _read_state()
-        all_n = state.get("notifications", [])
-        if actor_user_id is None:
-            return all_n
-        try:
-            uid = int(actor_user_id)
-        except (ValueError, TypeError):
-            return all_n
-        return [n for n in all_n if n.get("user_id") == uid]
+        """旧名(互換のため残置)。cmd_445: 実クライアントに無い名ゆえ Score 本体は呼ばず、
+        実と同じ get_my_notifications(GET /api/me/notifications 相当)へ委ねて形を揃える。"""
+        return self.get_my_notifications(actor_user_id)
 
     def get_messages(self, actor_user_id: str | None = None) -> list[dict]:
         """messages 一覧 (全 user 共通の channel・現状 fixture は全件返す)。"""
