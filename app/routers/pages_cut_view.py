@@ -1,13 +1,14 @@
 """案件内の『1カット1行』画面(cmd_458)。読み取りのみ。"""
 import os
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.templating import Jinja2Templates
 
 from app.adapters.calendar_factory import get_calendar_client
 from app.deps import get_actor_id, get_actor_project_role
 from app.helpers.cut_view import CATEGORIES, build_rows, fetch_cut_rows
 from app.helpers.project_resolver import resolve_project_name
+from app.routers.pages_breadcrumb import _actor_can_see_project
 from app.routers.pages_project_detail import httpx_get_users
 
 router = APIRouter()
@@ -15,6 +16,7 @@ _templates = Jinja2Templates(directory="app/templates")
 
 _ERRORS = {
     "not_found": "Calendar にこの一覧の取得口がありません(404)。案件が無いか、Calendar が未対応の可能性があります。",
+    "forbidden": "見る権限がありません。",
     "unreachable": "Calendar から一覧を取得できませんでした。時間をおいて開き直してください。",
     "shape": "Calendar の返り値の形が想定と違うため、表示できません。",
     "partial": "続きの取得に失敗しました。表示はカットの一部です。",
@@ -24,6 +26,8 @@ _ERRORS = {
 @router.get("/project_detail/{project_id}/cuts")
 def get_cut_view(project_id: int, request: Request, actor_id: str = Depends(get_actor_id)):
     client = get_calendar_client()
+    if not _actor_can_see_project(client, actor_id, project_id):
+        raise HTTPException(status_code=403, detail="見る権限がありません")
     role = get_actor_project_role(actor_id, project_id, client=client)
     project_name = resolve_project_name(project_id, actor_id) or "-"
 

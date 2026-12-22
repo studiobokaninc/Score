@@ -798,7 +798,7 @@ class MockCalendarClient(CalendarClient):
                            for i, t in enumerate(tasks)],
                 "order_basis": "unknown",
             })
-        return {"rows": rows, "next_cursor": None}
+        return {"group": "shot", "total_returned": len(rows), "items": rows, "next_cursor": None}
 
     def get_tasks_by_project(self, project_id: int, actor_user_id: str | None = None) -> list:
         """project 配下の全 task を返す mock (shot.project_id 経由で紐付け)。

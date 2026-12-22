@@ -52,7 +52,7 @@
     <div id="cv-cats" class="hidden flex flex-wrap items-center gap-2 mb-1 text-xs">
       <span class="text-slate-500">区分:</span>
       <button type="button" data-cat="" class="cv-cat rounded-full px-3 py-1 border">すべて</button>
-      {% for key, label in categories %}<button type="button" data-cat="{{ key }}" class="cv-cat rounded-full px-3 py-1 border">{{ label }}</button>{% endfor %}
+      {% for key, label in categories %}<button type="button" data-cat="{{ key }}" class="cv-cat rounded-full px-3 py-1 border">{{ label }}{% if key == 'unk' %}(<span id="cv-unk-count">0</span>){% endif %}</button>{% endfor %}
     </div>
     <p id="cv-cats-note" class="hidden text-[11px] text-slate-500 mb-3">区分は工程の状態から分けた目安です。球と出荷の記録が空の間は境が粗くなります。</p>
     {% endif %}
@@ -91,10 +91,10 @@
                 <span class="text-slate-400">不明</span>
                 {% endfor %}
                 {% if r.order_tag %}<span class="bg-amber-100 text-amber-800 rounded px-1.5 text-[10px] whitespace-nowrap">{{ r.order_tag }}</span>{% endif %}
-                {% if r.has_unplaced %}<span class="bg-amber-100 text-amber-800 rounded px-1.5 text-[10px] whitespace-nowrap">順の決まらぬ工程あり</span>{% endif %}
+                {% if r.has_unplaced %}<span class="bg-amber-100 text-amber-800 rounded px-1.5 text-[10px] whitespace-nowrap">順の決まらない工程あり</span>{% endif %}
               </div>
             </td>
-            <td class="p-2 whitespace-nowrap" translate="no">{{ r.phase }}</td>
+            <td class="p-2 whitespace-nowrap" translate="no"{% if r.phase_basis %} title="根拠: {{ r.phase_basis }}"{% endif %}>{{ r.phase }}</td>
             <td class="p-2 whitespace-nowrap">{{ r.ball }}</td>
             <td class="p-2 whitespace-nowrap">{{ r.awaiting }}</td>
             <td class="p-2 whitespace-nowrap" translate="no">{{ r.shipment }}</td>
@@ -169,6 +169,8 @@
       if (catBox) { catBox.classList.toggle('hidden', !uid); catNote.classList.toggle('hidden', !uid); }
       catButtons.forEach(function(b){ paint(b, b.getAttribute('data-cat') === cat); });
       var shown = 0;
+      var unk = document.getElementById('cv-unk-count');
+      if (unk) unk.textContent = rows.filter(function(r){ return words(r, 'data-cats').indexOf(uid + ':unk') >= 0; }).length;
       rows.forEach(function(r){
         var ok = !uid || words(r, 'data-assignees').indexOf(uid) >= 0;
         if (ok && cat) ok = words(r, 'data-cats').indexOf(uid + ':' + cat) >= 0;
