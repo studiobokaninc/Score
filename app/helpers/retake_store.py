@@ -157,6 +157,19 @@ SCHEMA_ENV = "SCORE_CALENDAR_RETAKE_SCHEMA"
 # 手元の木と違っても未知の値で拒まれぬ(食い違いに最も強い)。明示したい時はここへ "internal_qc" を入れる
 # (鍵 (source, client_request_id) の source を Score 側で固定できるが、綴りが変われば 422 で止まる)。
 SOURCE_VALUE: str | None = None
+# cmd_460: 画面の「社内QC / 先方FB」。社内QC は従来どおり source を送らぬ。先方FB の時だけ client_fb を足す。
+SOURCE_INTERNAL_QC = "internal_qc"
+SOURCE_CLIENT_FB = "client_fb"
+SOURCES = (SOURCE_INTERNAL_QC, SOURCE_CLIENT_FB)
+CLIENT_FB_AS_INTERNAL_WARNING = ("発令は済みましたが、Calendar では『先方FB』ではなく『社内QC』として登録されました。"
+                                 "再送せず、管理者へご連絡ください")
+CLIENT_FB_DENIED_DETAIL = ("先方FBを登録する権限がありません(管理者か、先方FB登録役の方のみ登録できます)。"
+                           "発令はしておりません。入力はそのまま残してあります")
+CLIENT_FB_REFUSED_DETAIL = "Calendar が先方FBの登録を認めませんでした(登録できるのは管理者か、先方FB登録役の方のみです)"
+CLIENT_FB_UNVERIFIED_DETAIL = ("先方FBを登録する権限を Calendar で確かめられませんでした。"
+                               "発令はしておりません。入力はそのまま残してあります。時間をおいて再送してください")
+CLIENT_FB_TARGET_DETAIL = ("先方FBの発令には、対象の task と版(素材)が必要です。この画面ではどちらかが決まっていないため、"
+                           "発令はしておりません。入力はそのまま残してあります")
 SHOT_REQUIRED_DETAIL = ("この task にはショットが結ばれておらず、Calendar へはまだ送れません。"
                         "ショットの無い task の受け方を Calendar 側で確かめている最中です。入力はそのまま残してあります")
 
