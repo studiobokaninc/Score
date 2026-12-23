@@ -278,6 +278,23 @@ class CalendarClient:
         data = resp.json()
         return data if isinstance(data, list) else data.get("tasks", [])
 
+    def get_cut_status_by_shot(self, project_id: int, actor_user_id: str | None = None,
+                               cursor: str | None = None, limit: int = 200):
+        """GET /api/readonly/projects/{id}/cut-status?group=shot — 1 カット 1 行(読み取りのみ・cmd_458)。
+        続きは cursor(カット単位)。HTTP エラーは raise する(呼び元が 404 と不通を分ける)。"""
+        params = {"group": "shot", "limit": limit}
+        if cursor:
+            params["cursor"] = cursor
+        resp = self._request_with_retry(
+            "GET",
+            f"{self.base_url}/api/readonly/projects/{project_id}/cut-status",
+            params=params,
+            headers=self._headers(actor_user_id),
+            timeout=10.0,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
     def get_task(self, task_id: int, actor_user_id: str | None = None) -> dict:
         """GET /api/tasks/{id} — task 単独取得 (id 経由)"""
         resp = httpx.get(

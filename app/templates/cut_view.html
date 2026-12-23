@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>カット追跡 {{ project_name }} — Score</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="h-screen bg-gradient-to-br from-[#E0F2FE] via-[#F3E8FF] to-[#FCE7F3] flex overflow-hidden" {% if my_cuid %}data-my-cuid="{{ my_cuid|e }}"{% endif %}>
+{% if demo_mode %}
+<div style="background:#f39c12;color:#fff;text-align:center;padding:6px 12px;font-size:12px;font-weight:bold;position:fixed;top:0;left:0;right:0;z-index:9999;letter-spacing:0.05em;">
+  ⚠️ DEMO DATA — 本番データではありません
+</div>
+{% endif %}
+{% include '_sidemenu.html' %}
+
+  <main class="flex-1 ml-24 flex flex-col p-8 overflow-y-auto min-w-0">
+    <nav class="text-xs text-slate-500 mb-4">
+      <a href="/projects" class="hover:text-indigo-600 transition-colors">プロジェクト一覧</a>
+      <span class="mx-1">›</span>
+      <a href="/project_detail/{{ project_id }}" class="hover:text-indigo-600 transition-colors" translate="no">{{ project_name }}</a>
+      <span class="mx-1">›</span>
+      <span class="text-indigo-600 font-bold">カット追跡</span>
+    </nav>
+    <h1 class="text-2xl font-black text-slate-800 mb-1">カット追跡 <span translate="no" class="text-slate-500 text-lg">{{ project_name }}</span></h1>
+    <p class="text-xs text-slate-500 mb-4">並びと値は Calendar の記録そのままです。「順は仮」は前後関係が未記入のカット、「不明」は記録の無い欄です。</p>
+    <p id="cv-reference" class="text-xs text-amber-800 mb-4">球と返答待ちは参考の値です(確かではありません)。</p>
+
+    {% if error %}
+    <div id="cv-error" class="bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl px-4 py-3 text-sm mb-4">{{ error }}</div>
+    {% endif %}
+
+    {% if rows %}
+    {% if not tasks_ok %}
+    <div id="cv-no-tasks" class="bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl px-4 py-3 text-sm mb-4">担当者を取得できなかったため、担当者での絞り込みは使えません。</div>
+    {% endif %}
+    <div class="flex flex-wrap items-center gap-2 mb-3 text-sm">
+      {% if tasks_ok %}
+      <button type="button" id="cv-mine" class="cv-btn rounded-full px-4 py-1.5 font-bold border">自分が関わったカット({{ my_cuts }})</button>
+      {% endif %}
+      <button type="button" id="cv-all" class="cv-btn rounded-full px-4 py-1.5 font-bold border">全カット({{ rows|length }})</button>
+      {% if tasks_ok and people %}
+      <select id="cv-person" class="rounded-full px-3 py-1.5 border border-slate-300 bg-white text-slate-700">
+        <option value="">担当者を選ぶ</option>
+        {% for p in people %}<option value="{{ p.id }}">{{ p.name }}({{ p.cuts }})</option>{% endfor %}
+      </select>
+      <span class="text-xs text-slate-500">枠の太い工程=選んだ人の担当 / 下線=その後ろの工程</span>
+      {% endif %}
+    </div>
+
+    {% if tasks_ok %}
+    <div id="cv-cats" class="hidden flex flex-wrap items-center gap-2 mb-1 text-xs">
+      <span class="text-slate-500">区分:</span>
+      <button type="button" data-cat="" class="cv-cat rounded-full px-3 py-1 border">すべて</button>
+      {% for key, label in categories %}<button type="button" data-cat="{{ key }}" class="cv-cat rounded-full px-3 py-1 border">{{ label }}{% if key == 'unk' %}(<span id="cv-unk-count">0</span>){% endif %}</button>{% endfor %}
+    </div>
+    <p id="cv-cats-note" class="hidden text-[11px] text-slate-500 mb-3">区分は工程の状態から分けた目安です。球と出荷の記録が空の間は境が粗くなります。</p>
+    {% endif %}
+
+    <p id="cv-empty" class="hidden text-sm text-slate-500 bg-white/60 rounded-2xl px-4 py-3 mb-3">該当するカットはありません。「全カット」で全体を見られます。</p>
+
+    <div class="bg-white/60 border border-white/60 rounded-3xl shadow-xl p-3 overflow-x-auto shrink-0">
+      <table class="w-full text-xs text-slate-700">
+        <thead>
+          <tr class="text-left text-slate-500 border-b border-slate-200">
+            <th class="p-2 whitespace-nowrap">SEQ / カット</th>
+            <th class="p-2">工程の並び</th>
+            <th class="p-2 whitespace-nowrap">下流の段階</th>
+            <th class="p-2 whitespace-nowrap">球 <span class="bg-amber-100 text-amber-800 rounded px-1 text-[10px] font-normal">参考</span></th>
+            <th class="p-2 whitespace-nowrap">返答待ち <span class="bg-amber-100 text-amber-800 rounded px-1 text-[10px] font-normal">参考</span></th>
+            <th class="p-2 whitespace-nowrap">最新出荷版</th>
+            <th class="p-2 whitespace-nowrap">未対応</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          <tr class="cv-row border-b border-slate-100 align-top" data-assignees="{{ r.assignee_ids|join(' ') }}" data-cats="{{ r.cats }}">
+            <td class="p-2 whitespace-nowrap font-bold" translate="no">
+              {% if r.shot_id is not none %}<a class="text-indigo-600 hover:underline" href="/shot/{{ r.shot_id }}?project_id={{ project_id }}">{{ r.seq_code }} / {{ r.shot_code }}</a>
+              {% else %}{{ r.seq_code }} / {{ r.shot_code }}{% endif %}
+            </td>
+            <td class="p-2">
+              <div class="flex flex-wrap items-center gap-1">
+                {% for s in r.stages %}
+                <span class="cv-stage inline-block bg-white border border-slate-300 rounded-full px-2 py-0.5 whitespace-nowrap"
+                      data-tid="{{ s.task_id if s.task_id is not none else '' }}" data-uid="{{ s.assignee_id }}"
+                      data-order="{{ s.order if s.order is not none else '' }}"
+                      data-deps="{{ s.depends_on|join(' ') }}" data-down="{{ s.downstream|join(' ') }}"
+                      title="担当: {{ s.assignee_name }}"><span translate="no">{{ s.name }}: {{ s.status }}</span></span>
+                {% else %}
+                <span class="text-slate-400">不明</span>
+                {% endfor %}
+                {% if r.order_tag %}<span class="bg-amber-100 text-amber-800 rounded px-1.5 text-[10px] whitespace-nowrap">{{ r.order_tag }}</span>{% endif %}
+                {% if r.has_unplaced %}<span class="bg-amber-100 text-amber-800 rounded px-1.5 text-[10px] whitespace-nowrap">順の決まらない工程あり</span>{% endif %}
+              </div>
+            </td>
+            <td class="p-2 whitespace-nowrap" translate="no"{% if r.phase_basis %} title="根拠: {{ r.phase_basis }}"{% endif %}>{{ r.phase }}</td>
+            <td class="p-2 whitespace-nowrap">{{ r.ball }}</td>
+            <td class="p-2 whitespace-nowrap">{{ r.awaiting }}</td>
+            <td class="p-2 whitespace-nowrap" translate="no">{{ r.shipment }}</td>
+            <td class="p-2 whitespace-nowrap">{{ r.open_cards }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% elif not error %}
+    <p id="cv-none" class="text-sm text-slate-500 bg-white/60 rounded-2xl px-4 py-3">この案件にカットはありません。</p>
+    {% endif %}
+  </main>
+
+  <script>
+  (function(){
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.cv-row'));
+    if (!rows.length) return;
+    var me = document.body.getAttribute('data-my-cuid') || '';
+    var mine = document.getElementById('cv-mine');
+    var all = document.getElementById('cv-all');
+    var person = document.getElementById('cv-person');
+    var empty = document.getElementById('cv-empty');
+
+    function words(el, name){ return (el.getAttribute(name) || '').split(' ').filter(Boolean); }
+
+    // 選んだ人の工程を太枠、その下流(downstream_task_ids / depends_on を辿る)を下線にする。
+    // 辺の無い工程だけは Calendar の order で後ろかを見る(行に「順は仮」の印が出る)。
+    function mark(row, uid){
+      var stages = Array.prototype.slice.call(row.querySelectorAll('.cv-stage'));
+      var next = {};
+      stages.forEach(function(s){
+        var id = s.getAttribute('data-tid');
+        words(s, 'data-down').forEach(function(d){ (next[id] = next[id] || []).push(d); });
+        words(s, 'data-deps').forEach(function(d){ (next[d] = next[d] || []).push(id); });
+      });
+      var own = stages.filter(function(s){ return uid && s.getAttribute('data-uid') === uid; });
+      var reach = {};
+      var queue = own.map(function(s){ return s.getAttribute('data-tid'); });
+      while (queue.length) {
+        (next[queue.shift()] || []).forEach(function(n){ if (!reach[n]) { reach[n] = true; queue.push(n); } });
+      }
+      var hasEdge = function(s){
+        return next[s.getAttribute('data-tid')] || words(s, 'data-deps').length || words(s, 'data-down').length;
+      };
+      stages.forEach(function(s){
+        var isOwn = own.indexOf(s) >= 0;
+        var order = s.getAttribute('data-order');
+        var after = !!reach[s.getAttribute('data-tid')] || (!hasEdge(s) && order !== '' && own.some(function(o){
+          var x = o.getAttribute('data-order'); return x !== '' && Number(order) > Number(x);
+        }));
+        s.classList.toggle('border-2', isOwn);
+        s.classList.toggle('border-indigo-600', isOwn);
+        s.classList.toggle('font-bold', isOwn);
+        s.classList.toggle('underline', !isOwn && after);
+      });
+    }
+
+    var catBox = document.getElementById('cv-cats');
+    var catNote = document.getElementById('cv-cats-note');
+    var catButtons = Array.prototype.slice.call(document.querySelectorAll('.cv-cat'));
+    var current = '', currentButton = null, cat = '';
+
+    function paint(b, on){
+      ['bg-indigo-600', 'text-white', 'border-indigo-600'].forEach(function(c){ b.classList.toggle(c, on); });
+      ['bg-white', 'text-slate-700', 'border-slate-300'].forEach(function(c){ b.classList.toggle(c, !on); });
+    }
+
+    function show(uid, button){
+      if (uid !== current) cat = '';
+      current = uid; currentButton = button;
+      if (catBox) { catBox.classList.toggle('hidden', !uid); catNote.classList.toggle('hidden', !uid); }
+      catButtons.forEach(function(b){ paint(b, b.getAttribute('data-cat') === cat); });
+      var shown = 0;
+      var unk = document.getElementById('cv-unk-count');
+      if (unk) unk.textContent = rows.filter(function(r){ return words(r, 'data-cats').indexOf(uid + ':unk') >= 0; }).length;
+      rows.forEach(function(r){
+        var ok = !uid || words(r, 'data-assignees').indexOf(uid) >= 0;
+        if (ok && cat) ok = words(r, 'data-cats').indexOf(uid + ':' + cat) >= 0;
+        r.classList.toggle('hidden', !ok);
+        mark(r, uid || me);
+        if (ok) shown++;
+      });
+      if (empty) empty.classList.toggle('hidden', shown > 0);
+      [mine, all].forEach(function(b){
+        if (!b) return;
+        paint(b, b === button);
+      });
+    }
+
+    catButtons.forEach(function(b){
+      b.addEventListener('click', function(){ cat = b.getAttribute('data-cat'); show(current, currentButton); });
+    });
+    if (mine) mine.addEventListener('click', function(){ if (person) person.value = ''; show(me, mine); });
+    all.addEventListener('click', function(){ if (person) person.value = ''; show('', all); });
+    if (person) person.addEventListener('change', function(){
+      if (person.value) show(person.value, null); else show('', all);
+    });
+    // 初期表示は自分の分(担当者を取得できない時は全カット)
+    if (mine) show(me, mine); else show('', all);
+  })();
+  </script>
+</body>
+</html>

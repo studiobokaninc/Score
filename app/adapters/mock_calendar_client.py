@@ -780,6 +780,26 @@ class MockCalendarClient(CalendarClient):
             out.append(entry)
         return out
 
+    def get_cut_status_by_shot(self, project_id: int, actor_user_id: str | None = None,
+                               cursor: str | None = None, limit: int = 200):
+        """cut-status?group=shot の mock(cmd_458)。前後関係は持たぬため順は不明、球などは空。"""
+        by_shot: dict = {}
+        for t in self.get_tasks_by_project(project_id, actor_user_id=actor_user_id):
+            by_shot.setdefault(t.get("shot_id"), []).append(t)
+        rows = []
+        for sid, tasks in by_shot.items():
+            rows.append({
+                "shot_id": sid,
+                "shot_code": tasks[0].get("shotID"),
+                "seq_code": tasks[0].get("seqID"),
+                "stages": [{"task_id": t.get("id"), "task_name": t.get("name"), "task_type": t.get("type"),
+                            "task_status": t.get("status"), "order": i + 1,
+                            "depends_on": [], "downstream_task_ids": []}
+                           for i, t in enumerate(tasks)],
+                "order_basis": "unknown",
+            })
+        return {"group": "shot", "total_returned": len(rows), "items": rows, "next_cursor": None}
+
     def get_tasks_by_project(self, project_id: int, actor_user_id: str | None = None) -> list:
         """project 配下の全 task を返す mock (shot.project_id 経由で紐付け)。
         Real Calendar API: GET /api/tasks?project_id=N の挙動を模倣。
