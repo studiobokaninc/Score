@@ -57,7 +57,7 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
       </div>
       {% endif %}
       <div class="flex items-center justify-between">
-        <h1 class="font-bold text-slate-800 text-lg">🎯 <span translate="no">QC</span> ビューア — <span translate="no">{{ shot_code or ('SHOT_' + (shot_id|string)) }}</span>{% if task_name %} <span translate="no">{{ task_name }}</span>{% endif %}{% if preview_role %} <span class="text-xs ml-2 bg-amber-100 text-amber-700 px-2 py-0.5 rounded">👁 {{ preview_role }} 視点 preview 中</span>{% endif %}</h1>
+        <h1 class="font-bold text-slate-800 text-lg">🎯 <span translate="no">QC</span> ビューア — <span translate="no">{% if seq_code %}{{ seq_code }} / {% endif %}{{ shot_code or ('SHOT_' + (shot_id|string)) }}</span>{% if task_name %} <span translate="no">{{ task_name }}</span>{% endif %}{% if preview_role %} <span class="text-xs ml-2 bg-amber-100 text-amber-700 px-2 py-0.5 rounded">👁 {{ preview_role }} 視点 preview 中</span>{% endif %}</h1>
         {# 殿御命 2026-06-04: nibu task.thread_id を優先・無ければ shot/task key で notice 表示 #}
         {% if task_id %}
         <a href="/messages?thread={{ task_thread_id if task_thread_id else ('task' ~ task_id) }}" title="この task の thread (assignee+lead/director/pm 自動含)" class="flex items-center gap-2 bg-white/60 hover:bg-white/80 border border-white/60 rounded-xl px-3 py-1.5 text-sm text-slate-600 hover:text-indigo-600 transition-colors">

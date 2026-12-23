@@ -129,6 +129,7 @@ def get_lead_dashboard(request: Request, actor_id: str = Depends(get_actor_id)):
             "task_id": t.get("task_id"),
             "shot_id": t.get("shot_id"),
             "shot_code": t.get("shot_code") or t.get("name", "task"),
+            "seq_code": t.get("seq_code"),
             "task_type": ttype,
             "status": t.get("status"),
             "assignee_id": t.get("assignee_id"),

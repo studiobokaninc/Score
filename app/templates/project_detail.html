@@ -199,6 +199,7 @@
               <button onclick="toggleShot('{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}')" class="w-full flex items-center gap-2 p-2 text-left text-sm hover:bg-indigo-50 rounded-xl">
                 <span id="arrow-shot-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" data-acc-arrow="shot-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" class="text-slate-500 transition-transform text-xs">▶</span>
                 <span class="font-bold text-slate-700" translate="no">{{ shot.shot_code }}</span>
+                {% if shot.unknown_shot %}<span class="text-[10px] font-bold rounded-full px-2 py-0.5 bg-amber-100 text-amber-700" title="同じカット番号が複数のショットにあり、この行のショットを決められません">ショット不明</span>{% endif %}
                 <span class="text-xs text-slate-400">{{ shot.task_count }} tasks</span>
                 {% if shot.status %}
                 {# shot.status は Calendar 不変4値 (retake は shot に付かないため削除・cmd_075) #}
@@ -207,9 +208,9 @@
                   {% elif shot.status == 'in_progress' %}bg-blue-100 text-blue-700
                   {% else %}bg-slate-100 text-slate-500{% endif %}" translate="no">{{ shot.status }}</span>
                 {% endif %}
-                <a href="/shot/{{ shot.id }}?project_id={{ project_id }}" class="text-xs text-indigo-500 hover:text-indigo-700 ml-2" onclick="event.stopPropagation()">→</a>
+                {% if shot.id is not none %}<a href="/shot/{{ shot.id }}?project_id={{ project_id }}" class="text-xs text-indigo-500 hover:text-indigo-700 ml-2" onclick="event.stopPropagation()">→</a>{% endif %}
               </button>
-              <div id="shot-tasks-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" data-acc-panel="shot-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" data-shot-id="{{ shot.id if shot.id else '' }}" data-shot-code="{{ shot.shot_code }}" class="hidden ml-6 mr-2 mb-2 space-y-1">
+              <div id="shot-tasks-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" data-acc-panel="shot-{{ _seq_idx }}-{{ loop.index0 }}-{{ shot.shot_code | replace(' ', '_') }}" data-shot-id="{{ shot.id if shot.id else '' }}" data-shot-code="{{ shot.shot_code }}" data-shot-seq="{{ sg.seq_code }}"{% if shot.unknown_shot %} data-shot-unknown="1"{% endif %} class="hidden ml-6 mr-2 mb-2 space-y-1">
                 {% if shot.tasks %}
                 {% for tk in shot.tasks %}
                 {% set _icon = '🎨' if tk.type == 'Composite' else ('💡' if tk.type in ('Lighting','Look','lighting') else ('🖼️' if tk.type == 'MattePaint' else ('✨' if tk.type in ('FX','fx') else ('📐' if tk.type == 'layout' else '🎬')))) %}
@@ -432,7 +433,9 @@
       var shotId = panel.getAttribute('data-shot-id');
       var code = panel.getAttribute('data-shot-code') || '';
       var title = document.getElementById('pd-player-title');
-      if (title) title.textContent = code ? '— ' + code : '';
+      var seq = panel.getAttribute('data-shot-seq') || '';
+      if (title) title.textContent = code ? '— ' + (seq ? seq + ' / ' : '') + code : '';
+      if (panel.getAttribute('data-shot-unknown')) { _pdAssetToken++; _pdPlayerMsg('ショット不明のため、アセットは表示しません'); return; }
       if (!shotId) { _pdPlayerMsg('このカットにはアセットがありません(SHOT 紐付けなし)'); return; }
       var token = ++_pdAssetToken;
       _pdPlayerMsg('読込中...');

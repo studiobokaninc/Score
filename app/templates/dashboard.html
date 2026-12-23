@@ -131,7 +131,7 @@
           <a href="{% if tk.shot_id is not none %}/qc/{{ tk.shot_id }}?task_id={{ tk.task_id }}{% if tk.latest_asset_id %}&asset_id={{ tk.latest_asset_id }}{% endif %}{% else %}/task/{{ tk.task_id }}{% endif %}" class="block bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-2xl p-3 transition-all">
             <div class="flex items-center justify-between gap-3">
               <div class="flex-1 min-w-0">
-                <p class="text-sm font-bold text-rose-900 truncate"><span translate="no">{{ tk.shot_code }}</span> <span translate="no">{{ tk.task_type }}</span></p>
+                <p class="text-sm font-bold text-rose-900 truncate">{% if tk.seq_code %}<span translate="no">{{ tk.seq_code }}</span> / {% endif %}<span translate="no">{{ tk.shot_code }}</span> <span translate="no">{{ tk.task_type }}</span></p>
                 <p class="text-[10px] text-rose-700 mt-0.5"><span translate="no">{{ tk.project_name }}</span>{% if tk.due_date %} · 期日 {{ tk.due_date }}{% endif %}</p>
               </div>
               <span class="text-[10px] font-black bg-rose-500 text-white rounded-full px-2 py-0.5 shrink-0" translate="no">{{ tk.status }}</span>
@@ -208,7 +208,7 @@
                 <span class="text-xl">{{ _icon }}</span>
                 {% if t.project_name %}<span class="text-[10px] text-emerald-700 bg-slate-100 rounded px-1.5 py-0.5 shrink-0" translate="no">{{ t.project_name }}</span>{% endif %}
                 <div class="flex-1 min-w-0">
-                  <p class="text-sm font-bold text-slate-800"><span translate="no">{{ t.shot_code }}</span> <span translate="no">{{ t.task_type }}</span></p>
+                  <p class="text-sm font-bold text-slate-800">{% if t.seq_code %}<span translate="no">{{ t.seq_code }}</span> / {% endif %}<span translate="no">{{ t.shot_code }}</span> <span translate="no">{{ t.task_type }}</span></p>
                   <p class="text-xs text-slate-500">
                     {% if t.is_qc_inbox %}{% if t.kind == 'qc' %}🔍 受信 QC 依頼 (判定対応){% else %}📌 受信 Review 依頼 (確認対応){% endif %}
                     {% elif t.status == 'qc_fb' %}🔴 QC_FB 修正待ち(最優先)

@@ -8,6 +8,8 @@
 from collections import deque
 from typing import Any
 
+from app.helpers.shot_key import tasks_of_cut
+
 
 def _to_wrapper(t: dict) -> Any:
     """Calendar の task dict → テンプレが読む簡易オブジェクト(name つき)。"""
@@ -49,12 +51,17 @@ def sort_same_shot_tasks(same_shot_tasks: list[dict]) -> list[dict]:
     return [by_id[tid] for tid in sorted_ids]
 
 
-def build_upstream_tasks(client, project_id, shot_code, actor_user_id=None) -> list:
-    """案件の全 task から同 shotID の工程を依存順・name つきで返す。
+def build_upstream_tasks(client, project_id, shot_code, actor_user_id=None,
+                         shot_id=None, seq_code=None) -> list:
+    """案件の全 task から同じカット(SEQ+番号・cmd_462)の工程を依存順・name つきで返す。
     project_id / shot_code が取れぬ・該当 0 件なら [] (呼出側が従来のフォールバックへ落とす)。
     Calendar 呼出の例外はそのまま上げる(呼出側が従来どおり捕捉して落とす)。"""
     if not project_id or not shot_code or not hasattr(client, "get_tasks_by_project"):
         return []
     all_proj_tasks = client.get_tasks_by_project(project_id, actor_user_id=actor_user_id) or []
-    same_shot = [t for t in all_proj_tasks if (t.get("shotID") or "") == shot_code]
+    try:
+        shots = list(client.get_shots(project_id, actor_user_id=actor_user_id) or [])
+    except Exception:
+        shots = []   # 表が取れぬ時は task 側の (SEQ, 番号) だけで見る
+    same_shot = tasks_of_cut(all_proj_tasks, shots, shot_id=shot_id, code=shot_code, seq=seq_code)
     return [_to_wrapper(t) for t in sort_same_shot_tasks(same_shot)]

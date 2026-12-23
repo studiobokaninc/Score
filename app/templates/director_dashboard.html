@@ -69,7 +69,7 @@
             {% set _s = (shot.status | string | lower) %}
             <div class="bg-white/40 backdrop-blur-xl border border-white/60 rounded-3xl shadow-xl p-6 flex flex-col gap-4">
               <div class="flex items-start justify-between">
-                <h3 class="font-black text-slate-800 text-base" translate="no">{{ shot.shot_code or shot.name }}</h3>
+                <h3 class="font-black text-slate-800 text-base" translate="no">{% if shot.seq_code %}{{ shot.seq_code }} / {% endif %}{{ shot.shot_code or shot.name }}</h3>
                 {% if _s == 'retake' %}
                 <span class="px-2.5 py-1 bg-rose-500 text-white text-xs font-black rounded-full">🔴 <span translate="no">Retake</span></span>
                 {% elif _s == 'in_review' or _s == 'reviewing' %}
@@ -109,7 +109,7 @@
         <div class="bg-white/40 backdrop-blur-xl border border-white/60 rounded-3xl shadow-xl p-6 flex flex-col gap-4 mb-3">
           <div class="flex items-start justify-between">
             <div>
-              <h3 class="font-black text-slate-800 text-sm"><span translate="no">{{ shot.shot_code or shot.name }}</span> の提出物に <span translate="no">QC</span> 確認推奨</h3>
+              <h3 class="font-black text-slate-800 text-sm">{% if shot.seq_code %}<span translate="no">{{ shot.seq_code }}</span> / {% endif %}<span translate="no">{{ shot.shot_code or shot.name }}</span> の提出物に <span translate="no">QC</span> 確認推奨</h3>
               <p class="text-xs text-slate-500 mt-1">傾向注意: status=<span translate="no">{{ shot.status }}</span> / リテイク発行歴あり</p>
             </div>
             <span class="px-2.5 py-1 bg-amber-500 text-white text-[10px] font-black rounded-full shrink-0 ml-2">⚠️ 傾向注意</span>
@@ -147,7 +147,7 @@
           <div class="bg-white/40 backdrop-blur-xl border border-white/60 rounded-3xl shadow-xl p-6 flex flex-col gap-4">
             <div class="flex items-start justify-between">
               <div>
-                <h3 class="font-black text-slate-800 text-base" translate="no">{{ shot.shot_code or shot.name }}</h3>
+                <h3 class="font-black text-slate-800 text-base" translate="no">{% if shot.seq_code %}{{ shot.seq_code }} / {% endif %}{{ shot.shot_code or shot.name }}</h3>
                 <p class="text-xs text-slate-500 mt-0.5"><span translate="no">{{ shot.seq_code or 'SEQ' }}</span> / status: <span translate="no">{{ shot.status }}</span></p>
               </div>
               {% if shot.status == 'reviewing' %}

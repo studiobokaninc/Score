@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{{ shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) }} — Score{% endblock %}
+{% block title %}{% if seq_code %}{{ seq_code }} / {% endif %}{{ shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) }} — Score{% endblock %}
 
 {% block content %}
 {% if demo_mode %}
@@ -41,7 +41,7 @@
       {% endif %}
     </nav>
     <div class="flex items-center justify-between">
-      <h1 class="text-2xl font-bold text-slate-800">{{ shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) }} — 作業詳細{% if isolated_task %}(<span translate="no">{{ task_name }}</span>){% endif %}</h1>
+      <h1 class="text-2xl font-bold text-slate-800">{% if seq_code %}{{ seq_code }} / {% endif %}{{ shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) }} — 作業詳細{% if isolated_task %}(<span translate="no">{{ task_name }}</span>){% endif %}</h1>
       {% set _shot_code = shot.shot_code if shot and shot.shot_code else 'SHOT_' + ('%03d' % shot_id) %}
       {% if isolated_task and task_id %}
         {# 殿御命 2026-06-04: nibu 実装 task.thread_id があれば優先・無ければ案内表示 #}

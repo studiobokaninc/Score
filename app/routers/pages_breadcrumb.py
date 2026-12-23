@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from app.adapters.calendar_factory import get_calendar_client
+from app.helpers.shot_key import ShotIndex, tasks_of_cut
 from app.deps import get_actor_id, get_actor_role
 
 router = APIRouter()
@@ -214,11 +215,8 @@ def get_breadcrumb_siblings(
     shot_code = getattr(owner, "shot_code", None) or ""
     rows = []
     try:
-        for t in (client.get_tasks_by_project(project_id, actor_user_id=actor_id) or []):
-            if not isinstance(t, dict):
-                continue
-            if _int_or_none(t.get("shot_id")) == shot_id or (shot_code and t.get("shotID") == shot_code):
-                rows.append(t)
+        rows = tasks_of_cut(client.get_tasks_by_project(project_id, actor_user_id=actor_id) or [], shots,
+                            shot_id=shot_id, code=shot_code, seq=getattr(owner, "seq_code", None))
     except Exception:
         rows = []
     if not rows:
@@ -318,14 +316,13 @@ def get_breadcrumb_bundle(
         shots_by_seq[k] = shots_by_seq[k][:MAX_ITEMS]
 
     tasks_by_shot = {}
-    code_to_id = {code: sid for sid, (_k, code) in shot_ids.items() if code}
+    shot_index = ShotIndex(shots)
     try:
         for t in (client.get_tasks_by_project(project_id, actor_user_id=actor_id) or []):
             if not isinstance(t, dict):
                 continue
-            sid = _int_or_none(t.get("shot_id"))
-            if sid is None or sid not in shot_ids:
-                sid = code_to_id.get(t.get("shotID"))
+            entry, _how = shot_index.resolve_task(t)   # cmd_462: SEQ+番号で引く。判らぬ task は含めぬ
+            sid = entry["id"] if entry else None
             if sid is None or sid not in shot_ids:
                 continue   # この案件のカットに属さぬ task は含めぬ
             tid = _int_or_none(t.get("id") if t.get("id") is not None else t.get("task_id"))

@@ -5,6 +5,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.templating import Jinja2Templates
 from app.deps import get_actor_id, get_actor_project_role
+from app.helpers.shot_key import AMBIGUOUS, MISSING, ShotIndex, seq_key
 from app.helpers.project_resolver import resolve_project_name, resolve_project_members
 from app.adapters.calendar_factory import get_calendar_client
 from app.helpers.task_status import attach_status_meta
@@ -192,21 +193,19 @@ def _build_seq_groups(client, project_id: int, actor_id: str, all_proj_tasks: li
     seq_groups = {}  # {seq_code: {"seq_code": str, "shots": {shot_code: {...}}}}
     try:
         all_shots = client.get_shots(project_id, actor_user_id=actor_id) or []
-        # shot table を shot_code → 情報 map に
-        shot_info_by_code = {}
-        for shot in all_shots:
-            sc = getattr(shot, "shot_code", "") or getattr(shot, "name", "")
-            sid = getattr(shot, "shot_id", None) or getattr(shot, "id", None)
-            ss = getattr(shot, "status", "")
-            seq_c = getattr(shot, "seq_code", "")
-            if sc:
-                shot_info_by_code[sc] = {"id": sid, "status": ss, "seq_code": seq_c}
+        # cmd_462: カットは番号だけで引かず『SEQ+番号』で引く(helpers/shot_key.py)
+        shot_index = ShotIndex(all_shots)
 
         # task を SEQ + SHOT 別に group
         for t in all_proj_tasks:
             scode = t.get("shotID") or ""
             # seq/shot 両方未設定 = project-level task (PM 系成果物管理タスク)
-            _seq_raw = t.get("seqID") or shot_info_by_code.get(scode, {}).get("seq_code", "")
+            entry, how = shot_index.resolve_task(t) if scode else (None, MISSING)
+            _seq_raw = t.get("seqID") or (entry["seq_code"] if entry else "")
+            # 同じ番号のカットが複数ある時は、SEQ の名は表の側を正とする(seqID の欠け・誤りで別の段へ入れぬ)
+            if entry and entry["seq_code"] and (
+                    shot_index.collides(scode) or seq_key(_seq_raw) == seq_key(entry["seq_code"])):
+                _seq_raw = entry["seq_code"]
             if not _seq_raw and not scode:
                 seqid = "📋 プロジェクト管理タスク"
             else:
@@ -221,23 +220,28 @@ def _build_seq_groups(client, project_id: int, actor_id: str, all_proj_tasks: li
                 scode = "📋 (SHOT 紐付けなし)"
             if seqid not in seq_groups:
                 seq_groups[seqid] = {"seq_code": seqid, "shots": {}}
-            if scode not in seq_groups[seqid]["shots"]:
-                shot_info = shot_info_by_code.get(scode, {})
+            if entry and entry["id"] is not None:
+                row_key = ("id", entry["id"])
+            else:
+                row_key = (how, scode)
+            if row_key not in seq_groups[seqid]["shots"]:
                 # cmd_088 修正: shotID 未設定の集約バケットは実 shot が無いため id=None のまま
                 # だと /shot/None リンクとなり遷移不能。get_shot_detail 側の id=0 (SHOT_000)
                 # フォールバックに合わせ、id=0 を割り当てる。
-                _shot_id = shot_info.get("id")
+                _shot_id = entry["id"] if entry else None
                 if _shot_id is None and scode == "📋 (SHOT 紐付けなし)":
                     _shot_id = 0
-                seq_groups[seqid]["shots"][scode] = {
+                seq_groups[seqid]["shots"][row_key] = {
                     "id": _shot_id,
                     "shot_code": scode,
-                    "status": shot_info.get("status", ""),
+                    "status": entry["status"] if entry else "",
                     "tasks": [],
-                    "in_shot_table": scode in shot_info_by_code,
+                    "in_shot_table": entry is not None,
+                    # cmd_462: どのショットのカットか判らぬ(寄せずにその旨を出す)
+                    "unknown_shot": how == AMBIGUOUS,
                 }
             _assignee = t.get("assigned_to") or t.get("assignee_id")
-            seq_groups[seqid]["shots"][scode]["tasks"].append({
+            seq_groups[seqid]["shots"][row_key]["tasks"].append({
                 "id": t.get("id"),
                 "name": t.get("name"),
                 "type": t.get("type"),
@@ -256,7 +260,7 @@ def _build_seq_groups(client, project_id: int, actor_id: str, all_proj_tasks: li
         seq_groups_list = []
         for seq_c, sg in sorted(seq_groups.items()):
             shots_list = []
-            for sc, shot in sorted(sg["shots"].items()):
+            for shot in sorted(sg["shots"].values(), key=lambda s: s["shot_code"]):
                 shot["task_count"] = len(shot["tasks"])
                 shots_list.append(shot)
             seq_groups_list.append({
@@ -386,7 +390,8 @@ def export_project_detail_csv(project_id: int, actor_id: str = Depends(get_actor
             for tk in tasks:
                 writer.writerow([
                     _csv_safe(_csv_label(sg.get("seq_code"))),
-                    "" if shotless else _csv_safe(_csv_label(shot.get("shot_code"))),
+                    "" if shotless else _csv_safe(_csv_label(shot.get("shot_code"))
+                                                  + ("(ショット不明)" if shot.get("unknown_shot") else "")),
                     _csv_safe(tk.get("name") or tk.get("type")),
                     _csv_safe(tk.get("status_label") or tk.get("status")),
                     _csv_safe(tk.get("assigned_user_name")),

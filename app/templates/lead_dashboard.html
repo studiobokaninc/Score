@@ -179,7 +179,7 @@
           <div id="ai-alert-{{ t.task_id }}" class="bg-amber-50 border border-amber-200 rounded-2xl p-3 mb-3 flex items-start gap-2"
             data-localstorage-key="ai_alert_dismissed_{{ t.task_id }}">
             <div class="flex-1">
-              <p class="text-sm font-black text-slate-800">対象: <span translate="no">{{ t.shot_code }}</span> <span translate="no">{{ t.task_type }}</span></p>
+              <p class="text-sm font-black text-slate-800">対象: {% if t.seq_code %}<span translate="no">{{ t.seq_code }}</span> / {% endif %}<span translate="no">{{ t.shot_code }}</span> <span translate="no">{{ t.task_type }}</span></p>
               <p class="text-sm text-slate-600 mt-1">status=<span translate="no">{{ t.status }}</span> / task_id={{ t.task_id }} / 早期確認推奨</p>
             </div>
             <button onclick="dismissAlert('{{ t.task_id }}')" title="チェック済み・非表示" class="text-xs text-amber-700 hover:text-amber-900 font-bold bg-amber-100 hover:bg-amber-200 rounded-full px-2 py-0.5 transition-colors whitespace-nowrap">
@@ -293,7 +293,7 @@
               {% for r in team_retakes %}
               <a href="/task/{{ r.task_id }}" class="block bg-white/60 border border-rose-100 rounded-xl px-3 py-2 hover:bg-white/80 transition-all">
                 <div class="flex items-center justify-between">
-                  <span class="font-bold text-slate-800 text-sm">🔴 <span translate="no">{{ r.shot_code }}</span> <span translate="no">{{ r.task_type }}</span> <span translate="no">Retake</span></span>
+                  <span class="font-bold text-slate-800 text-sm">🔴 {% if r.seq_code %}<span translate="no">{{ r.seq_code }}</span> / {% endif %}<span translate="no">{{ r.shot_code }}</span> <span translate="no">{{ r.task_type }}</span> <span translate="no">Retake</span></span>
                   <span class="text-xs bg-rose-500 text-white font-black rounded-full px-2 py-0.5"><span translate="no">Director</span>指示</span>
                 </div>
                 <p class="text-xs text-slate-500 mt-0.5">担当 user_id: {{ r.assignee_id }} / Lead 監督: 進捗確認推奨</p>
@@ -330,7 +330,7 @@
             <span class="text-xl">👁</span>
             <div class="flex-1">
               <p class="text-sm font-black text-slate-700">後輩 <span translate="no">{{ _names_l.get(r.assignee_id, 'user_' + (r.assignee_id|string)) }}</span> の <span translate="no">{{ r.task_type }}</span> レビュー</p>
-              <p class="text-xs text-slate-400 mt-0.5"><span translate="no">{{ r.shot_code }}</span> <span translate="no">{{ r.task_type }}</span> v04 (task #{{ r.task_id }})</p>
+              <p class="text-xs text-slate-400 mt-0.5">{% if r.seq_code %}<span translate="no">{{ r.seq_code }}</span> / {% endif %}<span translate="no">{{ r.shot_code }}</span> <span translate="no">{{ r.task_type }}</span> v04 (task #{{ r.task_id }})</p>
             </div>
             <span class="text-xs text-amber-600 font-bold bg-amber-50 px-2 py-0.5 rounded-full">本日中</span>
           </a>

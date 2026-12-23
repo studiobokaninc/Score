@@ -78,7 +78,9 @@ def get_shot_detail(
         try:
             _up_pid = (shot.project_id if shot else None) or project_id
             _up_code = getattr(shot, "shot_code", None) if shot else None
-            upstream_override = build_upstream_tasks(client, _up_pid, _up_code, actor_user_id=actor_id)
+            upstream_override = build_upstream_tasks(
+                client, _up_pid, _up_code, actor_user_id=actor_id,
+                shot_id=id, seq_code=getattr(shot, "seq_code", None) if shot else None)
         except Exception:
             upstream_override = []
 
@@ -321,7 +323,8 @@ def get_task_detail(
     try:
         # cmd_395: 組み立て規則は共有ヘルパ(カット画面と同一)
         target_shot_code = found_shotID or (shot.shot_code if shot else None)
-        upstream_tasks = build_upstream_tasks(client, project_id, target_shot_code, actor_user_id=actor_id)
+        upstream_tasks = build_upstream_tasks(client, project_id, target_shot_code, actor_user_id=actor_id,
+                                              shot_id=found_shot_id, seq_code=seq_code)
         # 何も取れなければ fallback (旧)
         if not upstream_tasks and found_shot_id:
             upstream_tasks = client.get_tasks(found_shot_id, actor_user_id=actor_id) or [found_task]

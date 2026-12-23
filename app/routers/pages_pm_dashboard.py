@@ -41,6 +41,7 @@ def get_pm_dashboard(request: Request, actor_id: str = Depends(get_actor_id)):
                             "task_id": t.task_id,
                             "shot_id": shot.shot_id,
                             "shot_code": shot.shot_code or shot.name,
+                            "seq_code": shot.seq_code,
                             "task_type": t.type,
                             "status": t.status,
                             "assignee_id": t.assignee_id,
