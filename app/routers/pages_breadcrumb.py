@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from app.adapters.calendar_factory import get_calendar_client
-from app.helpers.shot_key import ShotIndex, tasks_of_cut
+from app.helpers.shot_key import MISSING, ShotIndex, tasks_of_cut
 from app.deps import get_actor_id, get_actor_role
 
 router = APIRouter()
@@ -49,6 +49,15 @@ def _int_or_none(v):
         return int(v)
     except (TypeError, ValueError):
         return None
+
+
+def _named_by_shot_id(index: ShotIndex, task: dict):
+    """カット名が表に無い(改名等)task は、持っている shot_id が案件の表に在ればそのカット。
+    どのショットか判らぬ(AMBIGUOUS)時は寄せない。"""
+    entry, how = index.resolve_task(task)
+    if how == MISSING:
+        return index.by_id.get(_int_or_none(task.get("shot_id")))
+    return entry
 
 
 def _actor_can_see_project(client, actor_id: str, project_id: int) -> bool:
@@ -215,8 +224,13 @@ def get_breadcrumb_siblings(
     shot_code = getattr(owner, "shot_code", None) or ""
     rows = []
     try:
-        rows = tasks_of_cut(client.get_tasks_by_project(project_id, actor_user_id=actor_id) or [], shots,
+        all_tasks = client.get_tasks_by_project(project_id, actor_user_id=actor_id) or []
+        rows = tasks_of_cut(all_tasks, shots,
                             shot_id=shot_id, code=shot_code, seq=getattr(owner, "seq_code", None))
+        index = ShotIndex(shots)
+        picked = {id(t) for t in rows}
+        rows = [t for t in all_tasks if isinstance(t, dict)
+                and (id(t) in picked or (_named_by_shot_id(index, t) or {}).get("id") == shot_id)]
     except Exception:
         rows = []
     if not rows:
@@ -321,7 +335,7 @@ def get_breadcrumb_bundle(
         for t in (client.get_tasks_by_project(project_id, actor_user_id=actor_id) or []):
             if not isinstance(t, dict):
                 continue
-            entry, _how = shot_index.resolve_task(t)   # cmd_462: SEQ+番号で引く。判らぬ task は含めぬ
+            entry = _named_by_shot_id(shot_index, t)   # cmd_462: SEQ+番号で引く。判らぬ task は含めぬ
             sid = entry["id"] if entry else None
             if sid is None or sid not in shot_ids:
                 continue   # この案件のカットに属さぬ task は含めぬ

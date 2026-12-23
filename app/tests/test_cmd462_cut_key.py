@@ -257,3 +257,26 @@ def test_cut_missing_from_table_keeps_its_row(client, world):
     rows = _rows(client)
     assert [(r["code"], r["tasks"], r["sid"], r["unknown"]) for r in rows] == [("c10", {1, 2}, None, False)]
     assert _upstream_ids(client, "/task/1") == [1, 2]
+
+
+# ---- カット名が表と違う task(改名等)は、shot_id でパンくずに残す ----
+def _renamed_cut(world):
+    world["shots"] = [_shot(101, "s58", "c010")]
+    world["tasks"] = [_task(1, "s58", "c10", 101)]
+
+
+def test_breadcrumb_siblings_keeps_renamed_cut_task_by_shot_id(client, world):
+    _renamed_cut(world)
+    assert _crumb_ids(client, 101) == [1]
+
+
+def test_breadcrumb_bundle_keeps_renamed_cut_task_by_shot_id(client, world):
+    _renamed_cut(world)
+    assert _bundle(client) == {101: [1]}
+
+
+def test_breadcrumb_siblings_mixes_renamed_and_matching_tasks(client, world):
+    world["shots"] = [_shot(101, "s58", "c010")]
+    world["tasks"] = [_task(1, "s58", "c10", 101), _task(2, "s58", "c010", 101)]
+    assert _crumb_ids(client, 101) == [1, 2]
+    assert _bundle(client) == {101: [1, 2]}
