@@ -124,3 +124,14 @@ def test_toggle_script_present_and_flips_state(client):
 def test_same_display_for_roles(client, role):
     card = _card(_get(client, role), "Ramps")
     assert _DESC in card and "議事録 2件" in card
+
+
+def test_collapsed_meetings_leave_no_blank_space(client):
+    """cmd_464b: 本文の枠と説明文は、畳んだ一覧の分の余白を持たぬ。"""
+    html = _get(client)
+    assert '<div class="px-6" data-project-body>' in html
+    ramps, maru = _card(html, "Ramps"), _card(html, "Marukome")
+    assert re.search(r'<p class="[^"]*\bpb-4\b[^"]*" data-project-description>', ramps)
+    assert not re.search(r'<p class="[^"]*\bmb-4\b[^"]*" data-project-description>', ramps)
+    # 説明の無い案件は、下の余白を見出し側が持つ
+    assert 'pt-4 pb-2">' in ramps and 'pt-4 pb-4">' in maru
