@@ -10,6 +10,8 @@
   var PROBE_STEP = 1 / 130;       // 120fps でも 1 コマを飛び越さぬ刻み
   var PROBE_MAX_SEEKS = 90;
   var PROBE_TIMEOUT_MS = 5000;
+  var PROBE_FRAME_WAIT_MS = 150;  // シーク後にコマの知らせを待つ長さ。短いと 59.94fps でコマを取りこぼす
+  var PROBE_END_WAIT_MS = 10000;  // 末尾のコマの知らせを待つ長さ(打鍵は待たせぬ)
   var clock = new Map();      // src -> Promise<{dur, offset}>
   var shown = new WeakMap();  // video -> 今映っているコマの mediaTime
   var waiting = new WeakMap();// video -> 測定中に押された分
@@ -54,7 +56,7 @@
       p.playsInline = true;
       p.preload = 'auto';
       p.style.cssText = 'position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
-      var times = [], finished = false, k = 0, wait = null;
+      var times = [], finished = false, k = 0, wait = null, clockValue = null, seekingEnd = false;
       var timer = setTimeout(finish, PROBE_TIMEOUT_MS);
       function finish() {
         if (finished) return;
@@ -64,19 +66,25 @@
         p.removeAttribute('src');
         p.load();
         p.remove();
-        if (times.length < 2) return resolve(fallback);
+        deliver();
+      }
+      // 1 コマの長さは末尾の測定を待たずに返す。末尾は分かり次第 clockValue.end へ足す
+      function deliver() {
+        if (clockValue) return;
+        clearTimeout(timer);
+        if (times.length < 2) return resolve(clockValue = fallback);
         var min = Infinity;
         for (var i = 1; i < times.length; i++) min = Math.min(min, times[i] - times[i - 1]);
         // 端から端までをコマ数で割り、丸め誤差を均す
         var span = times[times.length - 1] - times[0];
         var dur = span / Math.round(span / min);
         var offset = times[0] - Math.floor(times[0] / dur + 1e-3) * dur;
-        resolve({ dur: dur, offset: Math.max(0, offset), measured: true });
+        resolve(clockValue = { dur: dur, offset: Math.max(0, offset), measured: true });
       }
       function next() {
         var t = ++k * PROBE_STEP;
         if (finished) return;
-        if (times.length > SAMPLES || k > PROBE_MAX_SEEKS || (p.duration > 0 && t >= p.duration)) return finish();
+        if (times.length > SAMPLES || k > PROBE_MAX_SEEKS || (p.duration > 0 && t >= p.duration)) return seekEnd();
         var done = false;
         function advance() {
           if (done) return;
@@ -89,8 +97,25 @@
           advance();
         });
         // 同じコマに留まるシークは知らせが来ぬ事がある
-        p.addEventListener('seeked', function () { if (!done) wait = setTimeout(advance, 25); }, { once: true });
+        p.addEventListener('seeked', function () { if (!done) wait = setTimeout(advance, PROBE_FRAME_WAIT_MS); }, { once: true });
         p.currentTime = t;
+      }
+      // 映像の最後のコマの表示時刻。音声が映像より長い動画では duration が映像の終わりではない
+      function seekEnd() {
+        if (seekingEnd) return;
+        seekingEnd = true;
+        if (times.length < 2 || !(p.duration > 0) || !isFinite(p.duration)) return finish();
+        var seen = times[times.length - 1];
+        deliver();
+        p.requestVideoFrameCallback(function onEnd(_now, meta) {
+          if (finished) return;
+          // 刻みの途中の遅れた知らせは末尾とせぬ
+          if (meta.mediaTime <= seen + 0.001 || p.seeking) return void p.requestVideoFrameCallback(onEnd);
+          clockValue.end = meta.mediaTime;
+          finish();
+        });
+        wait = setTimeout(finish, PROBE_END_WAIT_MS);
+        p.currentTime = p.duration - 0.001;
       }
       p.addEventListener('loadeddata', next, { once: true });
       p.addEventListener('error', finish);
@@ -102,10 +127,8 @@
   function clockFor(v) {
     var src = v.currentSrc || v.src;
     if (!clock.has(src)) {
-      clock.set(src, measure(src).then(function (c) {
-        if (!c.measured) clock.delete(src);  // 次に押した時に測り直す
-        return c;
-      }));
+      // 測れなんだ時も既定値を覚える(遅い回線で押す度に測り直して数秒待たせぬ)
+      clock.set(src, measure(src));
     }
     return clock.get(src);
   }
@@ -118,7 +141,10 @@
     var now = (m !== undefined && t - m > -0.001 && t - m < c.dur * 1.4)
       ? Math.round((m - c.offset) / c.dur)
       : Math.floor((t - c.offset) / c.dur + 1e-3);
-    var last = Math.max(0, Math.round((v.duration - c.offset) / c.dur) - 1);
+    var last = Math.max(0, c.end !== undefined
+      ? Math.round((c.end - c.offset) / c.dur)
+      : Math.round((v.duration - c.offset) / c.dur) - 1);
+    now = Math.min(now, last);  // 映像の終わりより後ろ(音声だけの区間)からは最後のコマを起点にする
     var next = Math.min(last, Math.max(0, now + delta));
     if (next === now) return;  // 両端で止まる
     shown.delete(v);
@@ -136,7 +162,8 @@
     clockFor(v).then(function (c) {
       var n = waiting.get(v);
       waiting.delete(v);
-      if ((v.currentSrc || v.src) === src) seekFrames(v, c, n);
+      // 測定の間に描き始められた時は動かさぬ
+      if ((v.currentSrc || v.src) === src && !v.dataset.unsavedPaint) seekFrames(v, c, n);
     });
   }
 
@@ -164,7 +191,7 @@
   function ownsArrows(el) {
     if (!el || el === document.body) return false;
     if (el.isContentEditable) return true;
-    if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.tagName === 'AUDIO') return true;
     if (el.tagName === 'INPUT') {
       if (el.id === 'sync-timeline') return false;
       return ['checkbox', 'button', 'submit', 'reset', 'file', 'color'].indexOf(el.type) < 0;
@@ -179,6 +206,8 @@
     if (ownsArrows(document.activeElement)) return;
     var vs = targets();
     if (!vs.length) return;
+    // 未保存の描き込みが在る動画は動かさぬ(位置が動くと描き込みが消える)
+    if (vs.some(function (v) { return v.dataset.unsavedPaint; })) return;
     e.preventDefault();
     e.stopPropagation();  // 操作部に焦点がある時の標準の数秒飛ばしと二重にしない
     var delta = e.key === 'ArrowRight' ? 1 : -1;

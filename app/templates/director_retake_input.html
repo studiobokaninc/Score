@@ -362,11 +362,19 @@
           ctx.lineTo(x, y);
           ctx.stroke();
           lastX = x; lastY = y;
+          _markUnsavedPaint(true);
         });
         c.addEventListener('mouseup', function(){ drawing = false; });
         c.addEventListener('mouseleave', function(){ drawing = false; });
       }
+      // cmd_473: 未保存の描き込みが在る間は左右キーで動画を動かさぬ(frame-step.js が見る)
+      function _markUnsavedPaint(on) {
+        const v = document.getElementById('qc-video');
+        if (!v) return;
+        if (on) v.dataset.unsavedPaint = '1'; else delete v.dataset.unsavedPaint;
+      }
       function _clearPaint() {
+        _markUnsavedPaint(false);
         const c = document.getElementById('paint-canvas');
         if (!c) return;
         c.getContext('2d').clearRect(0, 0, c.width, c.height);
@@ -383,6 +391,7 @@
         _insertMarker(mid, tc);
         _insertCommentCard(mid, tc, dataURL);  // dataURL 渡して preview thumb 含める
         _paintPaths[mid] = dataURL;
+        _markUnsavedPaint(false);
         _persistToLocalStorage();
       }
       function _persistToLocalStorage() {
@@ -427,6 +436,7 @@
         if (!c) return;
         const ctx = c.getContext('2d');
         ctx.clearRect(0, 0, c.width, c.height);
+        _markUnsavedPaint(false);  // 位置の移動などで描き込みは消えた
         // 厳密一致 marker を探す (TC level)
         const currentTC = _secToTC(_playheadSec);
         for (const [mid, dataURL] of Object.entries(_paintPaths)) {
@@ -1035,6 +1045,6 @@ ScoreMention.attach('#retake-direction');
 ScoreMention.attach('#comment-cards textarea');
 </script>
 {% include '_breadcrumb_hover.html' %}
-<script src="/static/frame-step.js?v=cmd473" defer></script>
+<script src="/static/frame-step.js?v=cmd473b" defer></script>
 </body>
 </html>
