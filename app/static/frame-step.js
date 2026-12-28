@@ -133,23 +133,35 @@
     return clock.get(src);
   }
 
-  function seekFrames(v, c, delta) {
-    if (!delta || !(v.duration > 0) || !isFinite(v.duration)) return;
+  // 最後のコマの番号(0 始まり)。末尾を測れていればそれを、まだなら長さから出す
+  function lastFrame(v, c) {
+    return Math.max(0, c.end !== undefined
+      ? Math.round((c.end - c.offset) / c.dur)
+      : Math.round((v.duration - c.offset) / c.dur) - 1);
+  }
+  // 今映っているコマの番号
+  function frameAt(v, c) {
     var t = v.currentTime;
     var m = shown.get(v);
     // 映っているコマが現在位置と合う時はそれを基準に(再生を止めた直後のずれを避ける)
-    var now = (m !== undefined && t - m > -0.001 && t - m < c.dur * 1.4)
+    var n = (m !== undefined && t - m > -0.001 && t - m < c.dur * 1.4)
       ? Math.round((m - c.offset) / c.dur)
       : Math.floor((t - c.offset) / c.dur + 1e-3);
-    var last = Math.max(0, c.end !== undefined
-      ? Math.round((c.end - c.offset) / c.dur)
-      : Math.round((v.duration - c.offset) / c.dur) - 1);
-    now = Math.min(now, last);  // 映像の終わりより後ろ(音声だけの区間)からは最後のコマを起点にする
-    var next = Math.min(last, Math.max(0, now + delta));
-    if (next === now) return;  // 両端で止まる
+    // 映像の終わりより後ろ(音声だけの区間)は最後のコマ
+    return Math.max(0, Math.min(n, lastFrame(v, c)));
+  }
+  function seekToFrame(v, c, n) {
     shown.delete(v);
     // コマの中央へ合わせる(境目ちょうどは丸めで隣のコマが出る)
-    v.currentTime = Math.min(c.offset + (next + 0.5) * c.dur, v.duration - 0.0005);
+    v.currentTime = Math.min(c.offset + (n + 0.5) * c.dur, v.duration - 0.0005);
+  }
+
+  function seekFrames(v, c, delta) {
+    if (!delta || !(v.duration > 0) || !isFinite(v.duration)) return;
+    var now = frameAt(v, c);
+    var next = Math.min(lastFrame(v, c), Math.max(0, now + delta));
+    if (next === now) return;  // 両端で止まる
+    seekToFrame(v, c, next);
   }
 
   function step(v, delta, repeat) {
@@ -213,6 +225,14 @@
     var delta = e.key === 'ArrowRight' ? 1 : -1;
     vs.forEach(function (v) { step(v, delta, e.repeat); });
   }, true);
+
+  // cmd_480: リテイク発行画面のタイムラインが同じ数え方を使う
+  window.ScoreFrame = {
+    clockFor: function (v) { watch(v); return clockFor(v); },
+    frameAt: frameAt,
+    lastFrame: lastFrame,
+    seekTo: seekToFrame
+  };
 
   Array.prototype.forEach.call(document.querySelectorAll('video'), function (v) {
     watch(v);

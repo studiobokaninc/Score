@@ -113,7 +113,7 @@
         </div>
 
         <p class="text-xs font-black text-slate-500 mb-3">タイムライン (クリック / ドラッグ で playhead 移動・フレームプレビュー更新)</p>
-        <div id="timeline-bar" class="relative bg-slate-100 rounded-full h-3 mx-2 cursor-pointer" onclick="onTimelineClick(event)">
+        <div id="timeline-bar" class="relative bg-slate-100 rounded-full h-3 mx-2 cursor-pointer select-none" style="touch-action: none;">
           <!-- playhead (scrubber) -->
           <div id="playhead" class="absolute -top-1 w-1 bg-indigo-600 rounded-full pointer-events-none" style="left: 0%; height: calc(100% + 8px);">
             <span class="absolute -top-7 left-1/2 -translate-x-1/2 text-[10px] font-bold text-indigo-700 whitespace-nowrap bg-indigo-100 px-1 rounded">▼</span>
@@ -122,7 +122,7 @@
         </div>
         <div class="flex justify-between text-[10px] text-slate-400 mt-6 mx-2">
           <span>00:00:00</span>
-          <span>00:04:10</span>
+          <span id="timeline-end-tc">00:04:10</span>
         </div>
         <button onclick="addMarker()" class="mt-4 flex items-center gap-1 text-xs font-bold text-purple-600 hover:text-purple-800 transition-all bg-purple-50 hover:bg-purple-100 rounded-xl px-3 py-1.5">
           ＋ マーカーを追加 (現在の playhead 位置)
@@ -141,78 +141,194 @@
       </div>
 
       <script>
-      const _MAX_SEC = 4*60 + 10;  // 4:10
-      const _TOTAL_FRAMES = 100;  // demo frame 数
+      // cmd_480: 動画がある時は 1 コマ単位(数え方は左右キーと同じ frame-step.js)。
+      // 動画が無い提出物(静止画など)は従来どおり仮の 4:10 を秒刻みで扱う。
+      const _NOVIDEO_SEC = 4*60 + 10;
+      const _NOVIDEO_FRAMES = 100;
       let _markerSeq = 0;  // marker と comment card を id で紐付け
       let _playheadSec = 0;  // 現在の playhead 位置(秒)
+      let _playheadFrame = null;  // 現在のコマ番号(0 始まり)。動画が無い時は null
+      let _clock = null;          // {dur, offset, end} 動画から測った 1 コマの長さ
+      let _clockPromise = null;
+      let _wantFraction = null;   // 測り終える前に押された位置(0〜1)
+      let _wantFrame = null;      // 動画の頭出し待ちのコマ
+      let _sentFrame = null;      // 動画へ頭出しを頼んだコマ
+      let _scrubbing = false;
+      function _video() { return document.getElementById('qc-video'); }
+      function _hasVideo() { const v = _video(); return !!(v && !v.error); }
+      function _videoReady() {
+        const v = _video();
+        return !!(_hasVideo() && _clock && v.duration > 0 && isFinite(v.duration));
+      }
+      // 動画のコマの長さが分かってから fn を呼ぶ
+      function _withClock(fn) {
+        const v = _video();
+        if (!_hasVideo() || _videoReady()) return fn();
+        if (v.readyState < 1) {
+          v.addEventListener('loadedmetadata', function(){ _withClock(fn); }, { once: true });
+          return;
+        }
+        if (!_clockPromise) {
+          _clockPromise = window.ScoreFrame
+            ? window.ScoreFrame.clockFor(v)
+            : Promise.resolve({ dur: 1/24, offset: 0 });
+          _clockPromise.then(function(c){ _clock = c; });
+        }
+        _clockPromise.then(function(){ fn(); });
+      }
+      function _lastFrame() {
+        const v = _video();
+        if (window.ScoreFrame) return window.ScoreFrame.lastFrame(v, _clock);
+        return Math.max(0, Math.round(v.duration / _clock.dur) - 1);
+      }
+      function _frameAtTime(sec) {
+        return Math.max(0, Math.min(_lastFrame(), Math.floor((sec - _clock.offset) / _clock.dur + 1e-3)));
+      }
+      // タイムコードは HH:MM:SS。動画がある時は小数 3 桁まで持ち、そのコマの中を指す
+      // (境目ちょうどは丸めで隣のコマが出るため、表示時刻の 1〜2ms 後にする)
       function _secToTC(sec) {
-        sec = Math.max(0, Math.min(_MAX_SEC, Math.round(sec)));
-        const m = String(Math.floor(sec/60)).padStart(2,'0');
-        const s = String(sec%60).padStart(2,'0');
-        return `00:${m}:${s}`;
+        if (!_videoReady()) {
+          sec = Math.max(0, Math.min(_NOVIDEO_SEC, Math.round(sec)));
+          return `00:${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`;
+        }
+        const n = _frameAtTime(sec);
+        const ms = Math.ceil((_clock.offset + n * _clock.dur) * 1000 + 1);
+        const pad = (x, w) => String(x).padStart(w, '0');
+        return `${pad(Math.floor(ms/3600000),2)}:${pad(Math.floor(ms/60000)%60,2)}:${pad(Math.floor(ms/1000)%60,2)}.${pad(ms%1000,3)}`;
       }
       function _tcToSec(tc) {
         const [h, m, s] = tc.split(':').map(Number);
         return h*3600 + m*60 + s;
       }
-      function _percentFromTC(tc) {
-        return Math.min(100, Math.max(0, (_tcToSec(tc)/_MAX_SEC)*100));
+      function _framePercent(n) {
+        const last = _lastFrame();
+        return last > 0 ? (n / last) * 100 : 0;
       }
-      function _updatePlayhead(sec) {
-        // playhead 位置 + フレームプレビュー TC + frame 番号 を update
-        _playheadSec = Math.max(0, Math.min(_MAX_SEC, sec));
-        const tc = _secToTC(_playheadSec);
-        const pct = _percentFromTC(tc);
+      function _percentFromTC(tc) {
+        if (_videoReady()) return _framePercent(_frameAtTime(_tcToSec(tc)));
+        return Math.min(100, Math.max(0, (_tcToSec(tc)/_NOVIDEO_SEC)*100));
+      }
+      function _setHead(pct) {
         const head = document.getElementById('playhead');
         if (head) head.style.left = pct + '%';
+      }
+      // playhead・タイムコード・コマ番号・マーカー位置を書き直す(動画は動かさぬ)
+      function _render(redraw) {
+        const tc = _secToTC(_playheadSec);
         const tcEl = document.getElementById('frame-tc');
         if (tcEl) tcEl.textContent = tc;
-        const frameNum = Math.round(_playheadSec / _MAX_SEC * _TOTAL_FRAMES);
-        const infoEl = document.getElementById('frame-info');
         const _shotLabel = {{ (shot_code or ('SHOT_' + (shot_id|string)))|tojson }};
         const _verLabel = {{ (latest_asset.version if latest_asset else '?')|tojson }};
-        if (infoEl) infoEl.textContent = `${_shotLabel} ${_verLabel} (frame ${frameNum} / ${_TOTAL_FRAMES})`;
-        // 殿御命 2026-06-05: video 連携 — playhead 移動時 video.currentTime sync
-        const v = document.getElementById('qc-video');
-        if (v && v.duration && !v._suppressSync) {
-          v.currentTime = _playheadSec;
+        let frameText;
+        if (_videoReady()) {
+          _setHead(_framePercent(_playheadFrame || 0));
+          frameText = `frame ${_playheadFrame || 0} / ${_lastFrame()}`;
+          document.querySelectorAll('#timeline-bar .marker-el').forEach(function(m){
+            m.style.left = _percentFromTC(m.dataset.tc) + '%';
+          });
+          const endEl = document.getElementById('timeline-end-tc');
+          if (endEl) endEl.textContent = _secToTC(_video().duration);
+        } else {
+          _setHead(_percentFromTC(tc));
+          frameText = `frame ${Math.round(_playheadSec / _NOVIDEO_SEC * _NOVIDEO_FRAMES)} / ${_NOVIDEO_FRAMES}`;
         }
+        const infoEl = document.getElementById('frame-info');
+        if (infoEl) infoEl.textContent = `${_shotLabel} ${_verLabel} (${frameText})`;
         // 該当 marker の保存ペイントを canvas に呼び出し
-        _redrawPaintForPlayhead();
+        if (redraw) _redrawPaintForPlayhead();
+      }
+      // ドラッグ中の頭出しは 1 つずつ。描けたら最新の位置へ(連発すると絵が追わぬ)
+      function _pumpSeek() {
+        const v = _video();
+        if (_wantFrame === null || v.seeking) return;
+        if (_wantFrame === _sentFrame) { _wantFrame = null; return; }
+        _sentFrame = _wantFrame;
+        if (window.ScoreFrame) window.ScoreFrame.seekTo(v, _clock, _sentFrame);
+        else v.currentTime = _clock.offset + (_sentFrame + 0.5) * _clock.dur;
+      }
+      function _gotoFrame(n) {
+        n = Math.max(0, Math.min(_lastFrame(), n));
+        _playheadFrame = n;
+        _playheadSec = _clock.offset + (n + 0.5) * _clock.dur;
+        _wantFrame = n;
+        _sentFrame = null;
+        _pumpSeek();
+        _render(true);
+      }
+      // タイムラインの位置(0〜1)へ
+      function _seekToFraction(f) {
+        f = Math.max(0, Math.min(1, f));
+        if (!_hasVideo()) { _updatePlayhead(f * _NOVIDEO_SEC); return; }
+        const v = _video();
+        if (!v.paused) v.pause();
+        if (_videoReady()) { _gotoFrame(Math.round(f * _lastFrame())); return; }
+        _setHead(f * 100);
+        const waiting = _wantFraction !== null;
+        _wantFraction = f;
+        if (waiting) return;
+        _withClock(function(){
+          const want = _wantFraction;
+          _wantFraction = null;
+          if (want !== null && _videoReady()) _gotoFrame(Math.round(want * _lastFrame()));
+        });
+      }
+      // 指定の時刻のコマへ(マーカーへ飛ぶ)
+      function _updatePlayhead(sec) {
+        if (_videoReady()) {
+          const v = _video();
+          if (!v.paused) v.pause();
+          _gotoFrame(_frameAtTime(sec));
+          return;
+        }
+        _playheadSec = Math.max(0, Math.min(_NOVIDEO_SEC, sec));
+        _render(true);
+      }
+      // 動画側で位置が変わった時(再生・左右キー・1s ボタン)に画面を合わせる
+      function _syncFromVideo() {
+        const v = _video();
+        if (!_videoReady() || _scrubbing || _wantFrame !== null || v.seeking) return;
+        const n = window.ScoreFrame ? window.ScoreFrame.frameAt(v, _clock) : _frameAtTime(v.currentTime);
+        const moved = n !== _playheadFrame;
+        _playheadFrame = n;
+        _playheadSec = _clock.offset + (n + 0.5) * _clock.dur;
+        _render(moved);  // 同じコマなら描き込みを消さぬ
+      }
+      function _fractionFromEvent(ev) {
+        const rect = document.getElementById('timeline-bar').getBoundingClientRect();
+        return (ev.clientX - rect.left) / rect.width;
       }
       function onTimelineClick(ev) {
         // timeline click = playhead 移動のみ(マーカー追加は別 button)
         if (ev.target.closest('[data-marker-id]')) return;
-        const bar = document.getElementById('timeline-bar');
-        const rect = bar.getBoundingClientRect();
-        const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-        const sec = pct/100 * _MAX_SEC;
-        _updatePlayhead(sec);
+        _seekToFraction(_fractionFromEvent(ev));
       }
-      // timeline drag (mousedown + mousemove で playhead scrub) — マーカーは作成しない
+      // timeline click / drag(マーカーは作成しない)。pointer capture で外へ出て離しても必ず終わる
       (function attachScrub(){
         const bar = document.getElementById('timeline-bar');
         if (!bar) return;
-        let scrubbing = false;
-        bar.addEventListener('mousedown', function(ev){
-          if (ev.target.closest('[data-marker-id]')) return;  // marker drag は別 handler
-          scrubbing = true;
+        bar.addEventListener('pointerdown', function(ev){
+          if (ev.button !== 0 || ev.target.closest('[data-marker-id]')) return;  // marker drag は別 handler
+          ev.preventDefault();
+          // コメント欄に焦点が残ると左右キーが効かぬ
+          if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+          _scrubbing = true;
+          try { bar.setPointerCapture(ev.pointerId); } catch (e) {}
           onTimelineClick(ev);
         });
-        document.addEventListener('mousemove', function(ev){
-          if (!scrubbing) return;
-          const rect = bar.getBoundingClientRect();
-          const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-          const sec = Math.max(0, Math.min(_MAX_SEC, pct/100 * _MAX_SEC));
-          _updatePlayhead(sec);
+        bar.addEventListener('pointermove', function(ev){
+          if (!_scrubbing) return;
+          if (!(ev.buttons & 1)) { _scrubbing = false; return; }
+          _seekToFraction(_fractionFromEvent(ev));
         });
-        document.addEventListener('mouseup', function(){ scrubbing = false; });
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function(type){
+          bar.addEventListener(type, function(){ _scrubbing = false; });
+        });
       })();
       // 旧 API 互換: timeline click handler から呼ばれる場合 playhead 移動のみ
       function addMarkerAt(ev) { onTimelineClick(ev); }
       function addMarker() {
         // 「+ マーカーを追加」 button — 現在の playhead 位置にマーカー + コメント生成
-        _createMarkerWithComment(_secToTC(_playheadSec));
+        _withClock(function(){ _createMarkerWithComment(_secToTC(_playheadSec)); });
       }
       function _createMarkerWithComment(tc) {
         const mid = ++_markerSeq;
@@ -244,15 +360,19 @@
         });
         document.addEventListener('mousemove', function(ev) {
           if (!dragging) return;
+          if (!(ev.buttons & 1)) { dragging = false; hasMoved = false; return; }  // 外で離した
           // 3px 以上 move したら drag mode・以下は click 候補(scrub せず保持)
           if (Math.abs(ev.clientX - mouseDownX) > 3) hasMoved = true;
           if (!hasMoved) return;
           const rect = bar.getBoundingClientRect();
           const pct = ((ev.clientX - rect.left) / rect.width) * 100;
           const clamped = Math.max(0, Math.min(100, pct));
-          const sec = clamped/100 * _MAX_SEC;
+          if (_hasVideo() && !_videoReady()) return;  // コマの長さを測り終えるまで待つ
+          const sec = _videoReady()
+            ? _clock.offset + (Math.round(clamped/100 * _lastFrame()) + 0.5) * _clock.dur
+            : clamped/100 * _NOVIDEO_SEC;
           const newTC = _secToTC(sec);
-          el.style.left = clamped + '%';
+          el.style.left = _percentFromTC(newTC) + '%';
           el.dataset.tc = newTC;
           const lbl = el.querySelector('.marker-label');
           if (lbl) lbl.textContent = newTC;
@@ -386,13 +506,15 @@
         const dataURL = c.toDataURL('image/png');
         // 真っ白チェック簡易: data length で判定 (空 canvas は短い)
         if (dataURL.length < 200) { alert('canvas が空です。先に描画してください。'); return; }
-        const mid = ++_markerSeq;
-        const tc = _secToTC(_playheadSec);
-        _insertMarker(mid, tc);
-        _insertCommentCard(mid, tc, dataURL);  // dataURL 渡して preview thumb 含める
-        _paintPaths[mid] = dataURL;
-        _markUnsavedPaint(false);
-        _persistToLocalStorage();
+        _withClock(function(){
+          const mid = ++_markerSeq;
+          const tc = _secToTC(_playheadSec);
+          _insertMarker(mid, tc);
+          _insertCommentCard(mid, tc, dataURL);  // dataURL 渡して preview thumb 含める
+          _paintPaths[mid] = dataURL;
+          _markUnsavedPaint(false);
+          _persistToLocalStorage();
+        });
       }
       function _persistToLocalStorage() {
         // task_id 単位で保存 (URL query から取得)
@@ -452,9 +574,11 @@
 
       // page 初期化時に playhead を 0 で render + canvas init
       window.addEventListener('DOMContentLoaded', function(){
-        _updatePlayhead(0);
+        _render(false);
         _initPaintCanvas();
         _setPaintColor('#ef4444');
+        // 測り終えたらコマ番号と全長を出す
+        _withClock(_syncFromVideo);
       });
       </script>
 
@@ -918,21 +1042,14 @@
         }
       });
     }
-    // 殿御命 2026-06-05: video → playhead 逆 sync + MAX_SEC を video.duration に合わせる
+    // 殿御命 2026-06-05: video → playhead 逆 sync (cmd_480: コマ単位)
     (function(){
       const v = document.getElementById('qc-video');
       if (!v) return;
-      v.addEventListener('loadedmetadata', () => {
-        if (typeof window._MAX_SEC === 'number') {
-          window._MAX_SEC = v.duration;
-        }
-      });
-      v.addEventListener('timeupdate', () => {
-        v._suppressSync = true;
-        if (typeof _updatePlayhead === 'function') {
-          _updatePlayhead(v.currentTime);
-        }
-        v._suppressSync = false;
+      v.addEventListener('timeupdate', _syncFromVideo);
+      v.addEventListener('seeked', function(){
+        _pumpSeek();
+        _syncFromVideo();
       });
     })();
 
@@ -1045,6 +1162,6 @@ ScoreMention.attach('#retake-direction');
 ScoreMention.attach('#comment-cards textarea');
 </script>
 {% include '_breadcrumb_hover.html' %}
-<script src="/static/frame-step.js?v=cmd473b" defer></script>
+<script src="/static/frame-step.js?v=cmd480" defer></script>
 </body>
 </html>
