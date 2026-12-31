@@ -32,13 +32,22 @@
 
   // ===== SSE 接続 =====
   let _es = null;
+  // cmd_493: 繋ぎ直しは 5・10・20・40秒と空け、最長60秒。一斉に戻らぬよう最大2割ばらす。繋がれば5秒へ戻す。
+  const _RETRY_MIN_MS = 5000, _RETRY_MAX_MS = 60000;
+  let _retryMs = _RETRY_MIN_MS, _retryTimer = null;
+  function _scheduleReconnect(){
+    if (_retryTimer) return;
+    const wait = Math.round(_retryMs * (0.8 + Math.random() * 0.2));
+    _retryMs = Math.min(_retryMs * 2, _RETRY_MAX_MS);
+    _retryTimer = setTimeout(() => { _retryTimer = null; _connectSSE(); }, wait);
+  }
   async function _connectSSE(){
     if (_es) return;
     try {
       const prefs = await _loadPrefs();
       if (!(prefs.channels && prefs.channels.sse)) { _log('SSE disabled by user prefs'); return; }
       _es = new EventSource('/api/bff/notifications/stream');
-      _es.addEventListener('hello', (e) => console.warn('[score-notif] SSE hello:', e.data));
+      _es.addEventListener('hello', (e) => { _retryMs = _RETRY_MIN_MS; console.warn('[score-notif] SSE hello:', e.data); });
       _es.addEventListener('notif', (e) => {
         console.warn('[score-notif] SSE notif event received:', e.data);
         try {
@@ -48,14 +57,16 @@
       });
       // generic message fallback (event 名が default の場合)
       _es.onmessage = (e) => console.warn('[score-notif] SSE generic message:', e.data);
-      _es.onerror = (ev) => {
-        _log('SSE error · readyState=' + _es.readyState);
-        if (_es.readyState === EventSource.CLOSED) {
-          _es = null;
-          setTimeout(_connectSSE, 5000);  // 自動再接続
-        }
+      const es = _es;
+      es.onerror = (ev) => {
+        if (_es !== es) return;  // 閉じた後の知らせは無視
+        _log('SSE error · readyState=' + es.readyState);
+        // ブラウザ任せの繋ぎ直し(間隔一定)は使わず、閉じて自分で間隔を空ける
+        _es.close();
+        _es = null;
+        _scheduleReconnect();
       };
-    } catch (e) { _log('SSE connect exception:', e); }
+    } catch (e) { _log('SSE connect exception:', e); _es = null; _scheduleReconnect(); }
   }
 
   async function _loadPrefs(){

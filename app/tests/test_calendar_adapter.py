@@ -116,8 +116,8 @@ def test_get_me_name_fallback_name_empty():
 
 
 def test_get_me_name_fallback_all_empty():
-    """name='', full_name=None, username='' → 'ユーザ'"""
-    payload = {"id": 3, "email": "anon@score.local", "role": "viewer", "name": "", "full_name": None, "username": ""}
+    """name='', full_name=None, username='', email も空 → 'ユーザ'(email があれば @ の前を使う)"""
+    payload = {"id": 3, "email": "", "role": "viewer", "name": "", "full_name": None, "username": ""}
     with unittest.mock.patch("httpx.get", return_value=_mock_get(payload)):
         user = CalendarClient().get_me()
     assert user.name == "ユーザ"

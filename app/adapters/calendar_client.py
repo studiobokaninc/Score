@@ -1,8 +1,12 @@
+import base64
+import hashlib
+import json
 import os
 import threading
 from datetime import datetime, timezone, timedelta
 
 import httpx
+from fastapi import HTTPException
 
 from .dto import CalendarShot, CalendarTask, CalendarUser
 
@@ -24,6 +28,103 @@ def _to_calendar_uid(score_uid: str | int | None) -> int | None:
         return None
 
 
+CALENDAR_UNAVAILABLE_MESSAGE = "Calendar が応答していません。少し待ってから、もう一度やり直してください。"
+
+
+class CalendarUnavailable(HTTPException):
+    """cmd_493: Calendar が応えず本人を確かめられない(通さない)。「登録が無い」とは区別する。"""
+
+    def __init__(self) -> None:
+        super().__init__(status_code=503, detail=CALENDAR_UNAVAILABLE_MESSAGE, headers={"Retry-After": "10"})
+
+
+def is_unresponsive(exc: BaseException) -> bool:
+    """接続拒否・時間切れ・5xx・429・壊れた応答を「応えていない」とみなす。"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return code >= 500 or code == 429
+    return isinstance(exc, (httpx.RequestError, json.JSONDecodeError))
+
+
+def _jwt_exp(token: str) -> float | None:
+    """有効期限(exp)を読むだけ(署名の検証はしない)。読めぬ形なら None。"""
+    try:
+        part = token.split(".")[1]
+        return float(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["exp"])
+    except Exception:
+        return None
+
+
+class _Login:
+    """進行中のログイン1回分。後から来た要求はこの結果を分け合う。"""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.token: str | None = None
+        self.error: Exception | None = None
+
+
+class _AdminTokenStore:
+    """cmd_493: admin ログインの控えを process 内で使い回す。
+    控えは資格(接続先・メール・パスワードの指紋)ごとに分け、別の資格へは渡さない。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._tokens: dict[tuple, tuple[str, datetime]] = {}
+        self._inflight: dict[tuple, _Login] = {}
+
+    @staticmethod
+    def _fresh(token: str, issued: datetime) -> bool:
+        jst = timezone(timedelta(hours=9))
+        now = datetime.now(jst)
+        today_5am = now.replace(hour=5, minute=0, second=0, microsecond=0)
+        if today_5am > now:
+            today_5am -= timedelta(days=1)
+        exp = _jwt_exp(token)
+        return issued > today_5am and (exp is None or now.timestamp() < exp - 30)
+
+    def get(self, key: tuple, login) -> str:
+        with self._lock:
+            cached = self._tokens.get(key)
+            if cached and self._fresh(*cached):
+                return cached[0]
+            flight = self._inflight.get(key)
+            leader = flight is None
+            if leader:
+                flight = self._inflight[key] = _Login()
+        if not leader:
+            flight.done.wait()
+            if flight.token is not None:
+                return flight.token
+            raise flight.error or RuntimeError("admin login failed")
+        try:
+            flight.token = login()
+            return flight.token
+        except Exception as e:
+            flight.error = e
+            raise
+        finally:
+            with self._lock:
+                if flight.token is not None:
+                    self._tokens[key] = (flight.token, datetime.now(timezone(timedelta(hours=9))))
+                self._inflight.pop(key, None)
+            flight.done.set()
+
+    def invalidate(self, key: tuple, token: str) -> None:
+        """401 になった token だけを捨てる(他の要求が取り直した新しい控えは残す)。"""
+        with self._lock:
+            cached = self._tokens.get(key)
+            if cached and cached[0] == token:
+                del self._tokens[key]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._tokens.clear()
+
+
+admin_token_store = _AdminTokenStore()
+
+
 class CalendarClient:
     """Calendar API アダプタ。M2MトークンはENV経由で受け取り、ブラウザへ到達させない。
     Phase 1 (2026-05-27): nibu 殿御提供の 実 endpoint (192.168.44.253:8001) と M2M token 経由で接続テスト。"""
@@ -37,22 +138,18 @@ class CalendarClient:
         )
         self.m2m_token = os.environ.get("CALENDAR_M2M_TOKEN", "studio_bokan_score_git_process_flow_calender")
         self._user_id_cache: dict[str, int | None] = {}
-        self._admin_token: str | None = None
-        self._token_expiry: datetime | None = None
-        self._token_lock = threading.Lock()
+
+    def _admin_credentials(self) -> tuple[str, str, tuple]:
+        email = os.environ.get("SCORE_CALENDAR_ADMIN_EMAIL", "")
+        password = os.environ.get("SCORE_CALENDAR_ADMIN_PASSWORD", "")
+        key = (self.base_url, email, hashlib.sha256(password.encode("utf-8")).hexdigest())
+        return email, password, key
 
     def _get_admin_token(self) -> str:
-        """admin svc account JWT 取得。5am JST で daily 自動更新。"""
-        jst = timezone(timedelta(hours=9))
-        now = datetime.now(jst)
-        today_5am = now.replace(hour=5, minute=0, second=0, microsecond=0)
-        if today_5am > now:
-            today_5am -= timedelta(days=1)
-        with self._token_lock:
-            if self._admin_token and self._token_expiry and self._token_expiry > today_5am:
-                return self._admin_token
-            email = os.environ.get("SCORE_CALENDAR_ADMIN_EMAIL", "")
-            password = os.environ.get("SCORE_CALENDAR_ADMIN_PASSWORD", "")
+        """admin svc account JWT 取得。控えは全 instance で使い回し、朝5時(JST)・期限切れ・401 で取り直す。"""
+        email, password, key = self._admin_credentials()
+
+        def _login() -> str:
             # nibu 殿 OAuth2 password flow: form-urlencoded + username/password (2026-06-03 hotfix)
             resp = httpx.post(
                 f"{self.base_url}/api/auth/token",
@@ -60,34 +157,64 @@ class CalendarClient:
                 timeout=10.0,
             )
             resp.raise_for_status()
-            self._admin_token = resp.json()["access_token"]
-            self._token_expiry = datetime.now(jst)
-            return self._admin_token
+            return resp.json()["access_token"]
+
+        return admin_token_store.get(key, _login)
+
+    def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
+        """Calendar への送信の共通口。admin の控えが 401 になったら1回だけ取り直して送り直す。"""
+        return self._retry_on_401(getattr(httpx, method), (url,), kwargs)
+
+    def _request_with_retry(self, method: str, url: str, **kwargs) -> httpx.Response:
+        """httpx.request 形の口。401 の扱いは _send と同じ。"""
+        return self._retry_on_401(httpx.request, (method, url), kwargs)
+
+    def _retry_on_401(self, send, args: tuple, kwargs: dict) -> httpx.Response:
+        resp = send(*args, **kwargs)
+        if getattr(resp, "status_code", None) != 401 or os.environ.get("CALENDAR_MOCK", "0") == "1":
+            return resp
+        headers = kwargs.get("headers") or {}
+        sent = headers.get("Authorization", "")
+        if not sent.startswith("Bearer ") or sent == f"Bearer {self.m2m_token}":
+            return resp
+        admin_token_store.invalidate(self._admin_credentials()[2], sent[len("Bearer "):])
+        try:
+            token = self._get_admin_token()
+        except Exception as e:
+            self._log_admin_fallback(e)
+            return resp
+        kwargs["headers"] = {**headers, "Authorization": f"Bearer {token}"}
+        return send(*args, **kwargs)
 
     def resolve_email_to_user_id(self, email: str) -> int | None:
         """GET /api/users で全件取得し email に一致する整数 id を返す。不在は None (fail-closed)。
+        Calendar が応えぬ時は CalendarUnavailable(503)。
         CALENDAR_MOCK=0: admin JWT を使用 (m2m_token は /api/users に 401 を返すため)。
         CALENDAR_MOCK=1: m2m_token を使用 (従来動作維持)。"""
         if email in self._user_id_cache:
             return self._user_id_cache[email]
+        login_unresponsive = False
         if os.environ.get("CALENDAR_MOCK", "0") == "1":
             auth_token = self.m2m_token
         else:
             try:
                 auth_token = self._get_admin_token()
-            except Exception:
+            except Exception as e:
+                login_unresponsive = is_unresponsive(e)
                 auth_token = self.m2m_token
         try:
-            resp = httpx.get(
+            resp = self._send(
+                "get",
                 f"{self.base_url}/api/users",
                 headers={"Authorization": f"Bearer {auth_token}"},
             )
             resp.raise_for_status()
-        except Exception:
-            # ネットワークエラー (ReadTimeout 等) / HTTP エラー (401 等) 時は
-            # キャッシュせずに None 返す (次リクエストで再試行可能)
+            users = resp.json()
+        except Exception as e:
+            # 失敗はキャッシュしない(次リクエストで再試行可能)
+            if login_unresponsive or is_unresponsive(e):
+                raise CalendarUnavailable() from e
             return None
-        users = resp.json()
         result: int | None = None
         for u in users:
             if u.get("email") == email:
@@ -150,16 +277,6 @@ class CalendarClient:
             flush=True,
         )
 
-    def _request_with_retry(self, method: str, url: str, **kwargs) -> httpx.Response:
-        """401 時にトークン再取得して1回リトライ。"""
-        resp = httpx.request(method, url, **kwargs)
-        if resp.status_code == 401 and os.environ.get("CALENDAR_MOCK", "0") != "1":
-            with self._token_lock:
-                self._admin_token = None
-            kwargs["headers"] = self._headers(kwargs.get("headers", {}).get("X-Actor-User-Id"))
-            resp = httpx.request(method, url, **kwargs)
-        return resp
-
     def _abs_avatar(self, url):
         """殿御命 2026-06-10 (ニブ Q1 回答対応): Calendar が返す相対 avatar_url
         (/static/uploads/avatars/.. ・/uploads/avatars/.. ・/api/users/{id}/avatar) を
@@ -175,7 +292,7 @@ class CalendarClient:
 
     def get_me(self, actor_user_id: str | None = None) -> CalendarUser:
         """GET /api/me — 自分のプロフィール取得 (calender_api_complete_list.md §8)"""
-        resp = httpx.get(f"{self.base_url}/api/me", headers=self._headers(actor_user_id))
+        resp = self._send("get", f"{self.base_url}/api/me", headers=self._headers(actor_user_id))
         resp.raise_for_status()
         d = resp.json()
         # 殿御命 2026-06-08: email から推測 fallback 追加 (Ryoji 等 name 欠落 user 対応)
@@ -191,7 +308,7 @@ class CalendarClient:
 
     def get_shots(self, project_id: int, actor_user_id: str | None = None) -> list[CalendarShot]:
         """GET /api/shots?project_id=N — ショット一覧取得 (calender_api_complete_list.md §4)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/shots",
             params={"project_id": project_id},
             headers=self._headers(actor_user_id),
@@ -212,7 +329,7 @@ class CalendarClient:
     def get_shot(self, shot_id: int, actor_user_id: str | None = None) -> CalendarShot | None:
         """GET /api/shots/{shot_id} — shot 単体取得。未存在/エラー時は None。"""
         try:
-            r = httpx.get(
+            r = self._send("get", 
                 f"{self.base_url}/api/shots/{shot_id}",
                 headers=self._headers(actor_user_id),
             )
@@ -232,7 +349,7 @@ class CalendarClient:
 
     def get_shot_detail(self, shot_id: int, actor_user_id: str | None = None) -> dict:
         """GET /api/me/shots/{shot_id} — actor スコープの shot 詳細 (Phase A relink A-2)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/shots/{shot_id}",
             headers=self._headers(actor_user_id),
         )
@@ -246,7 +363,7 @@ class CalendarClient:
 
         404 (shot 不在) → []・fail-gracefully (cmd_454 advisory 修正 2026-05-21)。
         """
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/shots/{shot_id}/tasks",
             headers=self._headers(actor_user_id),
         )
@@ -269,7 +386,7 @@ class CalendarClient:
 
     def get_tasks_by_project(self, project_id: int, actor_user_id: str | None = None) -> list:
         """GET /api/tasks?project_id=N — project 配下全 task 一括取得 (N+1 排除用)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/tasks",
             params={"project_id": project_id},
             headers=self._headers(actor_user_id),
@@ -297,7 +414,7 @@ class CalendarClient:
 
     def get_task(self, task_id: int, actor_user_id: str | None = None) -> dict:
         """GET /api/tasks/{id} — task 単独取得 (id 経由)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/tasks/{task_id}",
             headers=self._headers(actor_user_id),
         )
@@ -310,7 +427,7 @@ class CalendarClient:
         """GET /api/readonly/task-statuses — 全19値のステータス定義
         (value/label/color/category) 一括取得。凡例・フィルタ・動的バッジ色に使用。
         cmd_075: calendar_status_color_guide_for_score_2026-07-08.md §3 準拠。"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/readonly/task-statuses",
             headers=self._headers(actor_user_id),
             timeout=10.0,
@@ -323,7 +440,7 @@ class CalendarClient:
 
     def post_retakes(self, body: dict, actor_user_id: str) -> dict:
         """POST /api/retakes — タイムコード付きリテイク指示の発行"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/retakes",
             json=body,
             headers=self._headers(actor_user_id),
@@ -334,7 +451,7 @@ class CalendarClient:
 
     def post_shot_approve(self, shot_id: int, body: dict, actor_user_id: str) -> dict:
         """POST /api/shots/{id}/approve — ショットの最終承認・ステータス更新"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/shots/{shot_id}/approve",
             json=body,
             headers=self._headers(actor_user_id),
@@ -344,7 +461,7 @@ class CalendarClient:
 
     def post_look_distributions(self, body: dict, actor_user_id: str) -> dict:
         """POST /api/look_distributions — 制作素材（Look）の担当者への配布・指示"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/look_distributions",
             json=body,
             headers=self._headers(actor_user_id),
@@ -354,7 +471,7 @@ class CalendarClient:
 
     def get_assets_by_shot(self, shot_id: int, actor_user_id: str | None = None) -> list:
         """GET /api/assets?shot_id=N — shot 紐付き asset 一覧 (next_version 採番用)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/assets",
             params={"shot_id": shot_id},
             headers=self._headers(actor_user_id),
@@ -369,7 +486,7 @@ class CalendarClient:
         """GET /api/assets?task_id=N — task 紐付き asset 一覧。
         cmd_058 修正: shot に紐付かぬ task (PM task 等・shot_id=None) でも asset を
         取得できるよう、shot 経由ではなく task_id で直接取得する経路として新設。"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/assets",
             params={"task_id": task_id},
             headers=self._headers(actor_user_id),
@@ -430,7 +547,7 @@ class CalendarClient:
         if shot_id is not None: data["shot_id"] = str(shot_id)
         if version: data["version"] = version
         headers = self._headers(actor_user_id)
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/assets",
             files=files,
             data=data,
@@ -448,7 +565,7 @@ class CalendarClient:
                        actor_user_id: str) -> dict:
         """POST /api/me/avatar — avatar 画像 upload (nibu 殿仕様 2026-06-02・multipart)"""
         files = {"file": (filename, file_data, content_type)}
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/me/avatar",
             files=files,
             headers=self._headers(actor_user_id),
@@ -464,7 +581,7 @@ class CalendarClient:
     def patch_task(self, task_id: int, body: dict, actor_user_id: str | None = None) -> dict:
         """殿御命 2026-06-03: task status/progress 更新 pass-through
         2026-06-03 真因解消: Calendar 側は PATCH 未実装 → PUT /api/tasks/{id} が正解 (実機確証 200)"""
-        resp = httpx.put(
+        resp = self._send("put", 
             f"{self.base_url}/api/tasks/{task_id}",
             json=body,
             headers={**self._headers(actor_user_id), "Content-Type": "application/json"},
@@ -481,7 +598,7 @@ class CalendarClient:
         body = {"participant_ids": participant_ids}
         if task_id is not None:
             body["task_id"] = task_id
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/dm/threads",
             json=body,
             headers={**self._headers(actor_user_id), "Content-Type": "application/json"},
@@ -492,7 +609,7 @@ class CalendarClient:
 
     def post_dm(self, thread_id: int, body_text: str, actor_user_id: str | None = None) -> dict:
         """殿御命 2026-06-04: POST /api/dm — 既存 thread にメッセージ送信"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/dm",
             json={"thread_id": thread_id, "body": body_text},
             headers={**self._headers(actor_user_id), "Content-Type": "application/json"},
@@ -503,7 +620,7 @@ class CalendarClient:
 
     def get_my_dm_threads(self, actor_user_id: str | None = None) -> list:
         """殿御命 2026-06-04: GET /api/me/dm/threads — 自分参加全 thread (多人数含)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/dm/threads",
             headers=self._headers(actor_user_id),
             timeout=10.0,
@@ -517,7 +634,7 @@ class CalendarClient:
     def delete_asset(self, asset_id: int, actor_user_id: str | None = None) -> dict:
         """殿御命 2026-06-03: DELETE /api/assets/{id} (nibu 殿 6/3 実装完了)
         本人 or admin のみ可・物理削除 + LookDistribution リンク自動 NULL 化"""
-        resp = httpx.delete(
+        resp = self._send("delete", 
             f"{self.base_url}/api/assets/{asset_id}",
             headers=self._headers(actor_user_id),
             timeout=10.0,
@@ -536,7 +653,7 @@ class CalendarClient:
         pages_qc.py + shot_detail.html の Director 事前検査 fetch)が期待する flat dict に揃える。
         Calendar 側が将来 flat 化された場合も動くよう両形式を許容する。"""
         try:
-            resp = httpx.get(
+            resp = self._send("get", 
                 f"{self.base_url}/api/projects/{project_id}/roles",
                 headers=self._headers(actor_user_id),
                 timeout=10.0,
@@ -569,7 +686,7 @@ class CalendarClient:
         """殿御命 2026-06-05 (nibu Phase 2 EP): POST /api/notifications
         notif_type: 'mention' | 'notice' | 'unread'"""
         payload = {"recipient_id": recipient_id, "title": title, "body": body, "type": notif_type, "meta": meta or {}}
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/notifications",
             json=payload,
             headers={**self._headers(actor_user_id), "Content-Type": "application/json"},
@@ -634,7 +751,7 @@ class CalendarClient:
     def post_dm_thread_read(self, thread_id: int, actor_user_id: str | None = None) -> dict:
         """殿御命 2026-06-05 (nibu Phase 2 EP): POST /api/dm/threads/{id}/read
         Returns: {thread_id, read_count} (冪等)"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/dm/threads/{thread_id}/read",
             headers=self._headers(actor_user_id),
             timeout=10.0,
@@ -644,7 +761,7 @@ class CalendarClient:
 
     def get_event(self, event_id: int, actor_user_id: str | None = None) -> dict:
         """殿御命 2026-06-05 (nibu 御回答): 正規パス /api/calendar/events/{id}"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/calendar/events/{event_id}",
             headers=self._headers(actor_user_id),
             timeout=10.0,
@@ -654,7 +771,7 @@ class CalendarClient:
 
     def patch_look_distribution_accept(self, distribution_id: int, actor_user_id: str) -> dict:
         """PATCH /api/look_distributions/{id}/accept — Look 配布の受諾 (nibu 殿御回答 2026-06-01 F 高)"""
-        resp = httpx.patch(
+        resp = self._send("patch", 
             f"{self.base_url}/api/look_distributions/{distribution_id}/accept",
             headers=self._headers(actor_user_id),
         )
@@ -663,7 +780,7 @@ class CalendarClient:
 
     def patch_look_distribution_complete(self, distribution_id: int, actor_user_id: str) -> dict:
         """PATCH /api/look_distributions/{id}/complete — Look 配布の完了通知 (nibu 殿御回答 2026-06-01 F 高)"""
-        resp = httpx.patch(
+        resp = self._send("patch", 
             f"{self.base_url}/api/look_distributions/{distribution_id}/complete",
             headers=self._headers(actor_user_id),
         )
@@ -711,7 +828,7 @@ class CalendarClient:
             "memo": "\n".join(memo_parts) if memo_parts else None,
         }
         # user_id は Calendar 側で X-Actor-User-Id から自動補完される想定
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/timecards/clock_out",
             json=calendar_body,
             headers=self._headers(actor_user_id),
@@ -721,7 +838,7 @@ class CalendarClient:
 
     def post_routines(self, body: dict, actor_user_id: str) -> dict:
         """POST /api/routines — 朝のルーティン・コンディション報告"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/routines",
             json=body,
             headers=self._headers(actor_user_id),
@@ -731,7 +848,7 @@ class CalendarClient:
 
     def post_change_requests(self, body: dict, actor_user_id: str) -> dict:
         """POST /api/change_requests — 締切延長などの各種変更申請の発行"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/change_requests",
             json=body,
             headers=self._headers(actor_user_id),
@@ -741,7 +858,7 @@ class CalendarClient:
 
     def post_troubles(self, body: dict, actor_user_id: str) -> dict:
         """POST /api/troubles — 現場で発生したトラブルの報告"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/troubles",
             json=body,
             headers=self._headers(actor_user_id),
@@ -751,7 +868,7 @@ class CalendarClient:
 
     def patch_trouble_resolve(self, trouble_id: int, body: dict, actor_user_id: str) -> dict:
         """PATCH /api/troubles/{id}/resolve — 報告済みトラブルの解決済みフラグ立て"""
-        resp = httpx.patch(
+        resp = self._send("patch", 
             f"{self.base_url}/api/troubles/{trouble_id}/resolve",
             json=body,
             headers=self._headers(actor_user_id),
@@ -761,7 +878,7 @@ class CalendarClient:
 
     def post_messages(self, body: dict, actor_user_id: str) -> dict:
         """POST /api/messages — 制作チャンネルへのメッセージ投稿"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/messages",
             json=body,
             headers=self._headers(actor_user_id),
@@ -771,7 +888,7 @@ class CalendarClient:
 
     def get_messages(self, actor_user_id: str | None = None) -> list:
         """GET /api/me/messages — 自分宛 message 一覧 (api_complete_list_v3 §8)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/messages",
             headers=self._headers(actor_user_id),
         )
@@ -781,7 +898,7 @@ class CalendarClient:
 
     def get_dm_threads(self, actor_user_id: str | None = None) -> list:
         """GET /api/me/dm/threads — DM スレッド一覧 (nibu 殿納品確認 2026-05-29)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/dm/threads",
             headers=self._headers(actor_user_id),
         )
@@ -791,7 +908,7 @@ class CalendarClient:
 
     def get_users(self, actor_user_id: str | None = None) -> list:
         """GET /api/users — Calendar 全 user 一覧 (id→name 解決用)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/users",
             headers=self._headers(actor_user_id),
         )
@@ -812,7 +929,7 @@ class CalendarClient:
             params["to"] = to_date
         if limit:
             params["limit"] = limit
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/timecards",
             params=params,
             headers=self._headers(actor_user_id),
@@ -831,7 +948,7 @@ class CalendarClient:
             params["project_id"] = project_id
         if author_id is not None:
             params["author_id"] = author_id
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/user_messages",
             params=params,
             headers=self._headers(actor_user_id),
@@ -842,7 +959,7 @@ class CalendarClient:
 
     def patch_notification_read(self, notification_id: int, body: dict, actor_user_id: str) -> dict:
         """PATCH /api/notifications/{id}/read — 自分宛通知の既読化"""
-        resp = httpx.patch(
+        resp = self._send("patch", 
             f"{self.base_url}/api/notifications/{notification_id}/read",
             json=body,
             headers=self._headers(actor_user_id),
@@ -852,7 +969,7 @@ class CalendarClient:
 
     def get_my_projects(self, actor_user_id: str) -> dict:
         """GET /api/me/projects — 自分のプロジェクト一覧取得 (calender_api_complete_list.md §8)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/projects",
             headers=self._headers(actor_user_id),
         )
@@ -863,7 +980,7 @@ class CalendarClient:
         """殿御命 2026-06-05: GET /api/projects/{id} — admin scope で任意 project 詳細取得
         sender が project 未参加でも proj_name 解決可能にする fallback"""
         try:
-            resp = httpx.get(
+            resp = self._send("get", 
                 f"{self.base_url}/api/projects/{project_id}",
                 headers=self._headers(actor_user_id),
                 timeout=10.0,
@@ -884,7 +1001,7 @@ class CalendarClient:
         非member director/pm/lead の auto-membership 判定 (resolve_visible_projects) の
         両方が本番で無言のまま機能しておらず、/projects 一覧から該当 project が丸ごと
         消えていた真因はここ。_headers() (admin JWT 経由・本番で動作確認済み) を使う。"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/projects",
             headers=self._headers(actor_user_id),
             timeout=10.0,
@@ -895,7 +1012,7 @@ class CalendarClient:
 
     def get_my_project_detail(self, project_id: int, actor_user_id: str | None = None) -> dict:
         """GET /api/me/projects/{project_id} — 単一 project 詳細取得 (Phase A relink A-3)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/projects/{project_id}",
             headers=self._headers(actor_user_id),
         )
@@ -906,7 +1023,7 @@ class CalendarClient:
 
     def get_my_shots(self, actor_user_id: str) -> dict:
         """GET /api/me/shots — 自分のショット一覧取得 (calender_api_complete_list.md §8)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/shots",
             headers=self._headers(actor_user_id),
         )
@@ -918,7 +1035,7 @@ class CalendarClient:
         各 record は transcript / decisions / tasks / discussion_points / deadlines を含む。
         AI 提案 + 朝会議事録 表示用。
         """
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/projects/{project_id}/meetings",
             headers=self._headers(actor_user_id),
         )
@@ -929,7 +1046,7 @@ class CalendarClient:
     def get_holidays(self, year: int, actor_user_id: str | None = None) -> list:
         """GET /api/holidays?year={year} — 日本の祝日(振替・国民の休日含む) (api_complete_list_v3 §1.2)
         カレンダー表示用。"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/holidays",
             params={"year": year},
             headers=self._headers(actor_user_id) if actor_user_id else {},
@@ -941,7 +1058,7 @@ class CalendarClient:
     def get_events(self, actor_user_id: str | None = None) -> list:
         """GET /api/me/events — actor の event 一覧 (発注書 v2.1 MOCK-005 / nibu 殿納品 2026-05-29)
         filter: (A) actor が user_ids 含む OR (B) user_ids 空かつ actor がプロジェクトメンバー。"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/events",
             headers=self._headers(actor_user_id),
         )
@@ -952,7 +1069,7 @@ class CalendarClient:
     def get_meetings_by_event(self, event_id: int, actor_user_id: str) -> list:
         """GET /api/events/{event_id}/meetings — event 紐付き議事録一覧 (api_complete_list_v3 §1.2)
         event modal「📋 議事録を見る」link 用。"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/events/{event_id}/meetings",
             headers=self._headers(actor_user_id),
         )
@@ -963,7 +1080,7 @@ class CalendarClient:
     def get_meeting(self, meeting_id: int, actor_user_id: str) -> dict:
         """GET /api/meetings/{meeting_id} — 議事録単体詳細 (api_complete_list_v3 §1.2)
         議事録 detail page 用。"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/meetings/{meeting_id}",
             headers=self._headers(actor_user_id),
         )
@@ -973,7 +1090,7 @@ class CalendarClient:
     def post_meeting(self, project_id: int, body: dict, actor_user_id: str) -> dict:
         """POST /api/projects/{id}/meetings — 手動議事録作成・登録 (api_complete_list_v3 §1.2)
         AI 自動抽出以外の経路で議事録を手動投稿する用。"""
-        resp = httpx.post(
+        resp = self._send("post", 
             f"{self.base_url}/api/projects/{project_id}/meetings",
             json=body,
             headers=self._headers(actor_user_id),
@@ -984,7 +1101,7 @@ class CalendarClient:
     def patch_meeting(self, meeting_id: int, body: dict, actor_user_id: str) -> dict:
         """PATCH /api/meetings/{meeting_id} — 議事録の手動編集 (api_complete_list_v3 §1.2)
         AI 生成後の補正・修正用。"""
-        resp = httpx.patch(
+        resp = self._send("patch", 
             f"{self.base_url}/api/meetings/{meeting_id}",
             json=body,
             headers=self._headers(actor_user_id),
@@ -994,7 +1111,7 @@ class CalendarClient:
 
     def get_production_tracker(self, project_id: str, actor_user_id: str) -> dict:
         """GET /api/projects/{id}/production-tracker (calender_api_complete_list.md §8)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/projects/{project_id}/production-tracker",
             headers=self._headers(actor_user_id),
         )
@@ -1004,7 +1121,7 @@ class CalendarClient:
     # ── §5-bis profile API (2026-05-25 配備済) ──
     def get_my_profile(self, actor_user_id: str) -> dict:
         """GET /api/me/profile — 自身の全 profile 取得 (settings_json + google 連携 含)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/profile",
             headers=self._headers(actor_user_id),
         )
@@ -1018,7 +1135,7 @@ class CalendarClient:
     def patch_my_profile(self, body: dict, actor_user_id: str) -> dict:
         """PATCH /api/me/profile — 自身の profile 更新
         body: full_name / birthday / bio / phone / line_id / work_start_time / work_end_time / skills / settings_json 等"""
-        resp = httpx.patch(
+        resp = self._send("patch", 
             f"{self.base_url}/api/me/profile",
             json=body,
             headers=self._headers(actor_user_id),
@@ -1028,7 +1145,7 @@ class CalendarClient:
 
     def get_user_profile(self, user_id: int, actor_user_id: str) -> dict:
         """GET /api/users/{id}/profile — 他者 profile (アクセス制御 4 段階: 全員/同 project/admin/本人限定)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/users/{user_id}/profile",
             headers=self._headers(actor_user_id),
         )
@@ -1037,7 +1154,7 @@ class CalendarClient:
 
     def get_my_tasks(self, actor_user_id: str) -> list:
         """GET /api/me/tasks — 自分が担当しているタスク一覧 (api_complete_list_v3 §8)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/tasks",
             headers=self._headers(actor_user_id),
         )
@@ -1047,7 +1164,7 @@ class CalendarClient:
 
     def get_my_notifications(self, actor_user_id: str) -> list:
         """GET /api/me/notifications — 自分宛の未読通知一覧(最新 50 件)(api_complete_list_v3 §8)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/notifications",
             headers=self._headers(actor_user_id),
         )
@@ -1057,7 +1174,7 @@ class CalendarClient:
 
     def get_my_retakes(self, actor_user_id: str) -> list:
         """GET /api/me/retakes — 自分が発行 or 自分担当 SHOT のリテイク一覧 (api_complete_list_v3 §8)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/retakes",
             headers=self._headers(actor_user_id),
         )
@@ -1067,7 +1184,7 @@ class CalendarClient:
 
     def get_my_troubles(self, actor_user_id: str) -> list:
         """GET /api/me/troubles — 自分が報告 or 担当のトラブル一覧 (api_complete_list_v3 §8)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/me/troubles",
             headers=self._headers(actor_user_id),
         )
@@ -1077,7 +1194,7 @@ class CalendarClient:
 
     def get_birthdays_today(self, project_id: int, actor_user_id: str) -> list:
         """GET /api/users/birthdays_today?project_id={id} — 本日誕生日メンバー(生年除外)"""
-        resp = httpx.get(
+        resp = self._send("get", 
             f"{self.base_url}/api/users/birthdays_today",
             params={"project_id": project_id},
             headers=self._headers(actor_user_id),

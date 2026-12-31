@@ -28,3 +28,16 @@ def _isolate_usage_log_db(monkeypatch):
     TestSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     monkeypatch.setattr("app.usage_log.UsageLogSessionLocal", TestSessionLocal)
     return TestSessionLocal
+
+
+@pytest.fixture(autouse=True)
+def _isolate_calendar(monkeypatch):
+    """cmd_493: 試験が本物の Calendar(運用機)へ届かぬよう宛先を閉じた番地にし、
+    process 内で使い回す admin ログインの控えは試験ごとに空にする。"""
+    from app.adapters.calendar_client import admin_token_store
+
+    monkeypatch.setenv("CALENDAR_API_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("CALENDAR_BASE_URL", "http://127.0.0.1:9")
+    admin_token_store.clear()
+    yield
+    admin_token_store.clear()

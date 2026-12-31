@@ -4,6 +4,7 @@ import httpx
 from fastapi import APIRouter, Form
 from fastapi.responses import RedirectResponse
 
+from app.adapters.calendar_client import CalendarUnavailable
 from app.adapters.calendar_factory import get_calendar_client
 from app.auth import create_score_token, get_next_5am_jst
 
@@ -27,7 +28,10 @@ def post_login(
     CALENDAR_MOCK=1 時は password 検証 skip(mock 互換).
     """
     client = get_calendar_client()
-    user_id = client.resolve_email_to_user_id(username)
+    try:
+        user_id = client.resolve_email_to_user_id(username)
+    except CalendarUnavailable:
+        return RedirectResponse(url="/login?error=calendar_unreachable", status_code=303)
     if user_id is None:
         return RedirectResponse(url="/login?error=user_not_found", status_code=303)
 
@@ -41,6 +45,8 @@ def post_login(
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
                 timeout=5,
             )
+            if resp.status_code >= 500 or resp.status_code == 429:
+                return RedirectResponse(url="/login?error=calendar_unreachable", status_code=303)
             if resp.status_code != 200:
                 return RedirectResponse(url="/login?error=invalid_password", status_code=303)
         except Exception:

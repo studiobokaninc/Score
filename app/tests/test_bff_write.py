@@ -235,7 +235,8 @@ class TestBffWriteTroubles:
             mock_inst = MagicMock()
             mock_inst.post_troubles.return_value = _MOCK_RESULT
             MockClient.return_value = mock_inst
-            resp = client.post("/api/bff/troubles", json={"description": "render error"}, headers=_auth_headers())
+            # Lead が引けぬ時は送信先の指定が要る(指定なしは 400)
+            resp = client.post("/api/bff/troubles", json={"description": "render error", "mentions": [2]}, headers=_auth_headers())
         assert resp.status_code == 200
         mock_inst.post_troubles.assert_called_once()
 

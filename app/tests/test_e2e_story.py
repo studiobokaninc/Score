@@ -59,11 +59,8 @@ def test_e2e_shot_detail(client):
         return "1"
 
     app.dependency_overrides[get_actor_id] = _mock_actor_id
-    with patch("app.routers.pages_shot.get_calendar_client") as MockClient:
-        mock_inst = MagicMock()
-        mock_inst.get_tasks.return_value = []
-        MockClient.return_value = mock_inst
-
+    # MagicMock は頁の JSON 化で落ちるため、模擬 Calendar を使う(他の module からも実機へ出ない)
+    with patch.dict("os.environ", {"CALENDAR_MOCK": "1"}):
         resp = client.get(
             "/shot/1",
             headers={"Authorization": f"Bearer {_make_token()}"},

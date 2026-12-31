@@ -33,6 +33,8 @@
     <div class="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-sm text-rose-700 font-medium text-center">
       {% if error == "user_not_found" %}
       このメールアドレスは登録されていません
+      {% elif error == "calendar_unreachable" %}
+      Calendar が応答していません。少し待ってから、もう一度やり直してください。
       {% else %}
       ログインに失敗しました
       {% endif %}

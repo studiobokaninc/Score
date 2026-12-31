@@ -43,8 +43,18 @@ app = FastAPI(title="Score BE", version="0.1.0")
 # 殿御命 2026-06-04: SSR ページの 401 を /login に自動リダイレクト
 # (JSON API は default の JSON 401 維持)
 from fastapi import Request
-from fastapi.responses import RedirectResponse, JSONResponse
+from fastapi.responses import RedirectResponse, JSONResponse, HTMLResponse
 from fastapi.exceptions import HTTPException as _HTTPExc
+from app.adapters.calendar_client import CalendarUnavailable
+
+_CALENDAR_UNAVAILABLE_PAGE = """<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calendar が応答していません - Score</title></head>
+<body style="font-family:system-ui,sans-serif;background:#f1f5f9;color:#1e293b;text-align:center;padding:64px 16px;">
+<p style="font-weight:bold;">{message}</p>
+<p><a href="" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 24px;border-radius:10px;text-decoration:none;font-weight:bold;">やり直す</a></p>
+</body></html>"""
 
 
 @app.exception_handler(_HTTPExc)
@@ -63,6 +73,16 @@ async def _auth_redirect_handler(request: Request, exc: _HTTPExc):
             return RedirectResponse(
                 url=f"/login?error=session_expired&next={_quote(original, safe='')}",
                 status_code=303,
+            )
+    # cmd_493: 頁を開いた時は、Calendar が応えぬ旨とやり直しを頁で示す(API は下の JSON のまま)
+    if isinstance(exc, CalendarUnavailable):
+        path = request.url.path or ""
+        accept = (request.headers.get("accept") or "").lower()
+        if not path.startswith("/api/") and "text/html" in accept:
+            return HTMLResponse(
+                status_code=exc.status_code,
+                content=_CALENDAR_UNAVAILABLE_PAGE.format(message=exc.detail),
+                headers=exc.headers,
             )
     # default JSON response (API / 401 以外)
     return JSONResponse(
