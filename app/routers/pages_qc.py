@@ -61,6 +61,67 @@ def _resolve_task(client, shot_id: int, task_id: int | None, actor_id: str):
     return None
 
 
+def _task_labels(tasks, task_id: int | None, task_name: str | None) -> tuple[dict, dict]:
+    """cmd_494: 比較画面の作業名(左右の名札)と、選択欄の作業ごとの見出し。
+    同じ名の作業が 2 つ以上ある時は #task_id を添えて区別する。Calendar は呼ばない。"""
+    rows = {}
+    for t in tasks or []:
+        tid = getattr(t, "task_id", None)
+        if tid is not None:
+            rows[int(tid)] = (getattr(t, "type", None) or "task",
+                              getattr(t, "status_label", None) or getattr(t, "status", None) or "")
+    if task_id is not None:
+        kind, status = rows.get(task_id, (f"task {task_id}", ""))
+        rows[task_id] = (task_name or kind, status)
+    names = [name for name, _ in rows.values()]
+    labels, headers = {}, {}
+    for tid, (name, status) in rows.items():
+        labels[tid] = f"{name} #{tid}" if names.count(name) > 1 else name
+        headers[tid] = f"{labels[tid]}（{status}）" if status else labels[tid]
+    return labels, headers
+
+
+def _compare_groups(asset_list, task_id: int | None, headers: dict) -> list[dict]:
+    """cmd_494: 比較の選択欄を作業ごとにまとめる(開いた作業が先頭)。asset_list は変えない。"""
+    groups: dict = {}
+    for a in asset_list:
+        tid = (a.get("task_id") if isinstance(a, dict) else getattr(a, "task_id", None)) or task_id
+        groups.setdefault(tid, []).append(a)
+    order = sorted(groups, key=lambda tid: tid != task_id)
+    return [{"task_id": tid,
+             "header": headers.get(tid) or (f"task {tid}" if tid else "作業なし"),
+             "assets": groups[tid]} for tid in order]
+
+
+@router.get("/qc/{id}/compare_assets")
+def get_compare_assets(
+    id: int,
+    task_id: int,
+    actor_id: str = Depends(get_actor_id),
+):
+    """cmd_494: 比較の候補に足す「同じカットの別の作業」の版。「比較モードに切替」を押した時だけ呼ぶ。
+
+    出所は get_shot_detail(案件の参加者でなければ 403)だけ。失敗しても作業ごとの取得へは回らない
+    (そちらは参加者でなくても 200 が返るため、見えてはならぬ版が並ぶ)。"""
+    client = get_calendar_client()
+    try:
+        shot_dict = client.get_shot_detail(id, actor_user_id=actor_id) or {}
+        assets = [dict(a) for a in (shot_dict.get("asset_list") or [])
+                  if isinstance(a, dict) and a.get("id") is not None
+                  and a.get("task_id") not in (None, task_id)]
+    except Exception:
+        return {"ok": False, "assets": []}
+    assets.sort(key=lambda a: a.get("created_at") or "", reverse=True)
+    from app.helpers.asset_names import attach_display_names
+    attach_display_names(assets)
+    keys = ("id", "task_id", "version", "display_name", "file_path", "created_at")
+    return {"ok": True, "assets": [
+        {**{k: a.get(k) for k in keys},
+         "download_url": f"/api/bff/assets/{int(a['id'])}/download?task_id={int(a['task_id'])}"}
+        for a in assets
+    ]}
+
+
 @router.get("/qc/{id}")
 def get_qc_viewer(
     id: int,
@@ -197,6 +258,8 @@ def get_qc_viewer(
     # "user" へ倒す(fail-closed)。admin(全体の管理者)のみ案件に依らず "admin"。
     _role_pid = (getattr(selected_task, "project_id", None) if selected_task else None) or project_id
     _actual_role = get_actor_project_role(actor_id, _role_pid, client=client)
+    task_labels, task_headers = _task_labels(tasks, task_id, task_name)
+
     return _templates.TemplateResponse(
         request=request,
         name="qc_viewer.html",
@@ -215,6 +278,10 @@ def get_qc_viewer(
             "demo_mode": os.getenv("CALENDAR_MOCK", "0") == "1",
             "user": user,
             "asset_list": asset_list,
+            # cmd_494: 比較の表示にだけ使う(承認・上申の相手は task_id / asset_list のまま)
+            "task_labels": task_labels,
+            "task_headers": task_headers,
+            "compare_groups": _compare_groups(asset_list, task_id, task_headers),
             "selected_asset_id": asset_id,
             # cmd_156① (2026-07-31・殿御命): task_thread_id はScore自身のDB(task_threads)を正本とする。
             "task_thread_id": get_task_thread_id(task_id),

@@ -148,9 +148,16 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
             <label class="text-xs font-bold text-slate-600 whitespace-nowrap">📽️ 並べて比較するアセット:</label>
             <select id="compare-asset-select" onchange="updateCompareAsset(this.value)"
               class="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-sm" translate="no">
-              {% for a in asset_list %}
+              {% if asset_list and asset_list|length < 2 %}
+              <option value="" selected disabled>比較対象を選択</option>
+              {% endif %}
+              {% for g in compare_groups %}
+              <optgroup label="{{ g.header }}">
+              {% for a in g.assets %}
               {% set _bn = (a.file_path or '').split('/')[-1] %}
-              <option value="{{ a.id }}">{{ a.version or '?' }} — {{ a.display_name or _bn }} ({{ (a.created_at or '')[:10] }})</option>
+              <option value="{{ a.id }}"{% if asset_list|length > 1 and a.id == asset_list[1].id %} selected{% endif %}>{{ a.version or '?' }} — {{ a.display_name or _bn }} ({{ (a.created_at or '')[:10] }})</option>
+              {% endfor %}
+              </optgroup>
               {% endfor %}
               {% if not asset_list %}
               <option value="">提出物なし</option>
@@ -162,6 +169,7 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
             </button>
           </div>
           {# 殿御命 2026-06-03: モード切替タブ (並列 / Before-After overlay) #}
+          <p id="compare-extra-note" class="hidden text-xs text-slate-600 mb-2"></p>
           <div class="flex gap-1 mb-3">
             <button onclick="setCompareMode('split')" id="tab-split" class="bg-indigo-600 text-white text-xs font-bold rounded px-3 py-1.5">📊 並列比較</button>
             <button onclick="setCompareMode('ba')" id="tab-ba" class="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded px-3 py-1.5">↔ Before-After overlay</button>
@@ -175,17 +183,20 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
           {% set _extL = _bnL.lower().split('.')[-1] if '.' in _bnL else '' %}
           {% set _urlR = (('/static/assets/' ~ _bnR) if (demo_mode or 'sample_' in _bnR) else ('http://192.168.44.253:8001/static/assets/' ~ _bnR)) if _bnR else '' %}
           {% set _urlL = (('/static/assets/' ~ _bnL) if (demo_mode or 'sample_' in _bnL) else ('http://192.168.44.253:8001/static/assets/' ~ _bnL)) if _bnL else '' %}
+          {# cmd_494: 左右の名札は作業名と版の組(版の名は作業をまたいで重なる) #}
+          {% set _nameR = (task_labels.get(_aR.task_id or task_id, '作業なし') ~ ' ' ~ (_aR.version or '?')) if _aR else '—' %}
+          {% set _nameL = (task_labels.get(_aL.task_id or task_id, '作業なし') ~ ' ' ~ (_aL.version or '?')) if _aL else '—' %}
           <div class="flex gap-4 items-stretch h-[60vh]">
             {# 左 player (比較元・古い側 or dropdown 選択) #}
             <div class="flex-1 relative bg-slate-900 rounded-3xl overflow-hidden flex items-center justify-center">
-              <div class="absolute top-2 left-2 z-10 text-white font-bold text-sm bg-black/50 rounded px-2 py-0.5">📽️ <span translate="no" id="compare-left-name">{{ _aL.version if _aL else '—' }}</span>（比較元）</div>
+              <div class="absolute top-2 left-2 z-10 text-white font-bold text-sm bg-black/50 rounded px-2 py-0.5">📽️ <span translate="no" id="compare-left-name">{{ _nameL }}</span>（比較元）</div>
               <div id="compare-left-player" class="w-full h-full flex items-center justify-center">
                 {% if _extL in ['png','jpg','jpeg','webp','gif'] %}
                   <img src="{{ _urlL }}" alt="{{ _bnL }}" class="max-w-full max-h-full object-contain">
                 {% elif _extL in ['mp4','webm','m4v'] %}
-                  <video src="{{ _urlL }}" controls loop class="max-w-full max-h-full"></video>
+                  <video src="{{ _urlL }}" data-download="{{ _aL.download_url }}" controls loop class="max-w-full max-h-full"></video>
                 {% elif _extL == 'mov' %}
-                  <video src="{{ _urlL }}" controls loop class="max-w-full max-h-full"
+                  <video src="{{ _urlL }}" data-download="{{ _aL.download_url }}" controls loop class="max-w-full max-h-full"
                          onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"></video>
                   <div style="display:none" class="flex-col items-center text-white text-center p-4 gap-2">
                     <div class="text-3xl">🎬</div>
@@ -202,14 +213,14 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
             <div class="w-1 bg-white/50 rounded-full self-stretch"></div>
             {# 右 player (最新) #}
             <div class="flex-1 relative bg-slate-900 rounded-3xl overflow-hidden flex items-center justify-center">
-              <div class="absolute top-2 left-2 z-10 text-white font-bold text-sm bg-black/50 rounded px-2 py-0.5">📽️ <span translate="no">{{ _aR.version if _aR else '—' }}</span>（最新）</div>
+              <div class="absolute top-2 left-2 z-10 text-white font-bold text-sm bg-black/50 rounded px-2 py-0.5">📽️ <span translate="no" id="compare-right-name">{{ _nameR }}</span>（最新）</div>
               <div id="compare-right-player" class="w-full h-full flex items-center justify-center">
                 {% if _extR in ['png','jpg','jpeg','webp','gif'] %}
                   <img src="{{ _urlR }}" alt="{{ _bnR }}" class="max-w-full max-h-full object-contain">
                 {% elif _extR in ['mp4','webm','m4v'] %}
-                  <video src="{{ _urlR }}" controls loop class="max-w-full max-h-full"></video>
+                  <video src="{{ _urlR }}" data-download="{{ _aR.download_url }}" controls loop class="max-w-full max-h-full"></video>
                 {% elif _extR == 'mov' %}
-                  <video src="{{ _urlR }}" controls loop class="max-w-full max-h-full"
+                  <video src="{{ _urlR }}" data-download="{{ _aR.download_url }}" controls loop class="max-w-full max-h-full"
                          onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"></video>
                   <div style="display:none" class="flex-col items-center text-white text-center p-4 gap-2">
                     <div class="text-3xl">🎬</div>
@@ -238,8 +249,8 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
               <div id="ba-divider" class="absolute top-0 bottom-0 w-1 bg-white shadow-2xl cursor-ew-resize" style="left: 50%;">
                 <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white shadow-lg flex items-center justify-center text-slate-700 text-lg font-bold border-2 border-indigo-500">⇔</div>
               </div>
-              <div class="absolute top-2 left-2 bg-black/60 text-white text-xs font-bold rounded px-2 py-0.5 z-10">📽️ {{ _aL.version if _aL else '?' }} (Before)</div>
-              <div class="absolute top-2 right-2 bg-black/60 text-white text-xs font-bold rounded px-2 py-0.5 z-10">📽️ {{ _aR.version if _aR else '?' }} (After)</div>
+              <div class="absolute top-2 left-2 bg-black/60 text-white text-xs font-bold rounded px-2 py-0.5 z-10">📽️ <span translate="no">{{ _nameL }}</span> (Before)</div>
+              <div class="absolute top-2 right-2 bg-black/60 text-white text-xs font-bold rounded px-2 py-0.5 z-10">📽️ <span translate="no">{{ _nameR }}</span> (After)</div>
               {% if not (_aR and _aL and _extR in ['png','jpg','jpeg','webp','gif'] and _extL in ['png','jpg','jpeg','webp','gif']) %}
               <div class="absolute inset-0 flex items-center justify-center text-white/70 text-center p-8">
                 <div><div class="text-6xl mb-3">📭</div><p class="font-bold">Before-After は画像 2 件以上必要</p><p class="text-xs mt-2 opacity-70">動画/EXR の Before-After は cmd_474 完遂後に対応</p></div>
@@ -294,32 +305,76 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
           <script>
             (function(){
               const _assets = {{ asset_list|tojson if asset_list else '[]' }};
+              // cmd_494: 別の作業の版は比較専用の一覧に持つ(版の履歴・上申が使う asset_list へは混ぜない)
+              let _otherAssets = [];
+              const _taskId = {{ task_id|default(none)|tojson }};
+              const _taskLabels = {{ task_labels|tojson }};
+              const _taskHeaders = {{ task_headers|tojson }};
               const _demoMode = {{ 'true' if demo_mode else 'false' }};
               const _baseURL = 'http://192.168.44.253:8001/static/assets/';
+              const _esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+              const _label = a => (_taskLabels[a.task_id || _taskId] || (a.task_id ? 'task ' + a.task_id : '作業なし')) + ' ' + (a.version || '?');
               window.updateCompareAsset = function(val) {
-                const _a = _assets.find(a => String(a.id) === String(val));
+                const _a = _assets.concat(_otherAssets).find(a => String(a.id) === String(val));
                 if (!_a) return;
                 const _bn = (_a.file_path || '').split('/').pop();
                 const _ext = (_bn.split('.').pop() || '').toLowerCase();
-                const _url = (_demoMode || _bn.indexOf('sample_') === 0) ? ('/static/assets/' + _bn) : (_baseURL + _bn);
+                const _url = _esc((_demoMode || _bn.indexOf('sample_') === 0) ? ('/static/assets/' + _bn) : (_baseURL + _bn));
+                const _dl = _a.download_url ? _esc(_a.download_url) : _url;
+                const _video = '<video src="' + _url + '" data-download="' + _dl + '" controls class="max-w-full max-h-full"></video>';
                 const _player = document.getElementById('compare-left-player');
                 const _name = document.getElementById('compare-left-name');
-                if (_name) _name.textContent = _a.version || '?';
+                if (_name) _name.textContent = _label(_a);
                 if (['png','jpg','jpeg','webp','gif'].includes(_ext)) {
-                  _player.innerHTML = '<img src="' + _url + '" alt="' + _bn + '" class="max-w-full max-h-full object-contain">';
+                  _player.innerHTML = '<img src="' + _url + '" alt="' + _esc(_bn) + '" class="max-w-full max-h-full object-contain">';
                 } else if (['mp4','webm','m4v'].includes(_ext)) {
-                  _player.innerHTML = '<video src="' + _url + '" controls class="max-w-full max-h-full"></video>';
+                  _player.innerHTML = _video;
                 } else if (_ext === 'mov') {
                   const _movCanPlay = document.createElement('video').canPlayType('video/quicktime') !== '';
                   if (_movCanPlay) {
-                    _player.innerHTML = '<video src="' + _url + '" controls class="max-w-full max-h-full"></video>';
+                    _player.innerHTML = _video;
                   } else {
-                    _player.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;color:#fff;text-align:center;padding:1.5rem;gap:.5rem"><div style="font-size:2.5rem">🎬</div><p style="color:#fbbf24;font-weight:700;font-size:.8rem">⚠️ .mov Chrome/Edge 非対応</p><a href="' + (_a.download_url || _url) + '" download style="margin-top:.5rem;background:#4f46e5;color:#fff;padding:.3rem .8rem;border-radius:.5rem;font-size:.75rem;text-decoration:none">⬇️ DL</a></div>';
+                    _player.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;color:#fff;text-align:center;padding:1.5rem;gap:.5rem"><div style="font-size:2.5rem">🎬</div><p style="color:#fbbf24;font-weight:700;font-size:.8rem">⚠️ .mov Chrome/Edge 非対応</p><a href="' + _dl + '" download style="margin-top:.5rem;background:#4f46e5;color:#fff;padding:.3rem .8rem;border-radius:.5rem;font-size:.75rem;text-decoration:none">⬇️ DL</a></div>';
                   }
                 } else if (_ext === 'exr') {
                   _player.innerHTML = '<div class="text-center text-white p-4"><div class="text-4xl mb-2">🎞️</div><p class="text-xs">EXR proxy 未生成</p></div>';
                 } else {
-                  _player.innerHTML = '<div class="text-center text-white p-4"><div class="text-4xl mb-2">📦</div><p class="text-xs">' + _ext.toUpperCase() + '</p></div>';
+                  _player.innerHTML = '<div class="text-center text-white p-4"><div class="text-4xl mb-2">📦</div><p class="text-xs">' + _esc(_ext.toUpperCase()) + '</p></div>';
+                }
+                _qcRewind();
+              };
+              // cmd_494: 別の作業の版は「比較モードに切替」を押した時に初めて取る
+              let _state = 'idle';
+              window._qcLoadCompareAssets = async function() {
+                if (_taskId === null || _state !== 'idle') return;
+                _state = 'loading';
+                const _note = document.getElementById('compare-extra-note');
+                const _say = text => { _note.textContent = text; _note.classList.toggle('hidden', !text); };
+                _say('他の作業の版を読み込み中…');
+                try {
+                  const _res = await fetch('/qc/{{ shot_id }}/compare_assets?task_id=' + _taskId,
+                    { credentials: 'include', headers: { 'Accept': 'application/json' } });
+                  const _data = await _res.json();
+                  if (!_res.ok || !_data.ok) throw new Error('compare_assets');
+                  _otherAssets = _data.assets;
+                  const _select = document.getElementById('compare-asset-select');
+                  const _order = Object.keys(_taskHeaders);
+                  const _ids = [...new Set(_otherAssets.map(a => String(a.task_id)))]
+                    .sort((x, y) => (_order.indexOf(x) + 1 || 1e9) - (_order.indexOf(y) + 1 || 1e9));
+                  _ids.forEach(tid => {
+                    const _group = document.createElement('optgroup');
+                    _group.label = _taskHeaders[tid] || ('task ' + tid);
+                    _otherAssets.filter(a => String(a.task_id) === tid).forEach(a => {
+                      const _bn = (a.file_path || '').split('/').pop();
+                      _group.appendChild(new Option((a.version || '?') + ' — ' + (a.display_name || _bn) + ' (' + (a.created_at || '').slice(0, 10) + ')', a.id));
+                    });
+                    _select.appendChild(_group);
+                  });
+                  _say(_ids.length ? '' : '他の作業の版はありません');
+                  _state = 'done';
+                } catch (e) {
+                  _say('他の作業の版は表示できません(この作業の版のみ)');
+                  _state = 'idle';
                 }
               };
             })();
@@ -341,44 +396,107 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
         <script>
         // 殿御命 2026-06-05 (#46): 同期プレイヤーを実 video element と連動
         // 旧 placeholder (setInterval 100ms _currentSec++) は廃止 — video の currentTime/duration を実時間で同期
-        function _qcVideos() {
+        // cmd_494: 再生バーは画面に出ている側の動画だけを扱う(比較中は左右の 2 本、通常は中央の 1 本)
+        function _qcAllVideos() {
           return Array.from(document.querySelectorAll('#main-player video, #compare-left-player video, #compare-right-player video'));
         }
-        function _qcPrimary() { return _qcVideos()[0] || null; }
+        function _qcComparing() { return !document.getElementById('compare-mode').classList.contains('hidden'); }
+        function _qcVideos() {
+          const sel = _qcComparing() ? '#compare-left-player video, #compare-right-player video' : '#main-player video';
+          return Array.from(document.querySelectorAll(sel));
+        }
+        // 基準は長い方(バーで両方の端まで動かせる)
+        function _qcPrimary() {
+          const len = v => isFinite(v.duration) ? v.duration : 0;
+          return _qcVideos().reduce((best, v) => (!best || len(v) > len(best)) ? v : best, null);
+        }
         function _qcFmt(s) {
           s = Math.max(0, Math.floor(Number(s) || 0));
           const m = String(Math.floor(s/60)).padStart(2,'0');
           const ss = String(s%60).padStart(2,'0');
           return `${m}:${ss}`;
         }
-        function _qcUpdateUI() {
-          const v = _qcPrimary();
-          if (!v) return;
-          const cur = v.currentTime || 0;
-          const dur = isFinite(v.duration) ? v.duration : 0;
-          const tl = document.getElementById('sync-timeline');
-          if (tl) {
-            if (dur > 0) tl.max = Math.ceil(dur);
-            tl.value = cur;
+        // cmd_494: バーの 1 刻み = 基準の動画の 1 コマ(数え方は左右キーと同じ frame-step.js)
+        let _qcClock = null, _qcClockSrc = null;
+        function _qcClockFor(v) {
+          const src = v.currentSrc || v.src;
+          if (src !== _qcClockSrc) {
+            _qcClock = null;
+            _qcClockSrc = null;
+            if (window.ScoreFrame && v.readyState >= 1) {
+              _qcClockSrc = src;
+              window.ScoreFrame.clockFor(v).then(c => { if (_qcClockSrc === src) { _qcClock = c; _qcUpdateUI(); } });
+            }
           }
+          return _qcClock;
+        }
+        function _qcUpdateUI() {
+          const playing = _qcVideos().some(v => !v.paused && !v.ended);
+          const btn = document.getElementById('sync-play-btn');
+          if (btn) btn.textContent = playing ? '⏸' : '▶';
+          if (!_qcComparing()) return;
+          const v = _qcPrimary();
+          const tl = document.getElementById('sync-timeline');
           const tEl = document.getElementById('sync-time');
-          if (tEl) tEl.textContent = `${_qcFmt(cur)} / ${_qcFmt(dur)}`;
+          const cur = v ? (v.currentTime || 0) : 0;
+          const dur = v && isFinite(v.duration) ? v.duration : 0;
+          const clock = dur > 0 ? _qcClockFor(v) : null;
+          let frame = '';
+          if (clock) {
+            const last = window.ScoreFrame.lastFrame(v, clock);
+            const now = window.ScoreFrame.frameAt(v, clock);
+            tl.dataset.unit = 'frame';
+            tl.step = 1;
+            tl.max = last;
+            if (!v.seeking) tl.value = now;
+            frame = ` ・ ${now} / ${last} コマ`;
+          } else {
+            tl.dataset.unit = 'sec';
+            tl.step = 'any';
+            tl.max = dur > 0 ? dur : 0;
+            if (!v || !v.seeking) tl.value = cur;
+          }
+          if (tEl) tEl.textContent = `${_qcFmt(cur)} / ${_qcFmt(dur)}${frame}`;
         }
         function togglePlayer(side) {
           const vs = _qcVideos();
           if (vs.length === 0) return;
-          const isPaused = vs[0].paused;
-          vs.forEach(v => { if (isPaused) v.play().catch(()=>{}); else v.pause(); });
+          const playing = vs.some(v => !v.paused && !v.ended);
+          const main = _qcPrimary();
+          vs.forEach(v => {
+            if (playing) return v.pause();
+            // ループ無しで先に終わった短い方は、長い方の途中から頭出しし直さない
+            if (!window._qcLoopEnabled && v !== main && v.ended && !main.ended) return;
+            v.play().catch(()=>{});
+          });
           // play/pause event で button 更新 (attach 内 listener)
         }
-        function seekTo(sec) {
-          _qcVideos().forEach(v => { try { v.currentTime = Number(sec); } catch(_){} });
+        function seekTo(value) {
+          const main = _qcPrimary();
+          if (!main) return;
+          let sec = Number(value);
+          const tl = document.getElementById('sync-timeline');
+          if (tl.dataset.unit === 'frame' && _qcClock) {
+            sec = _qcClock.offset + (Number(value) + 0.5) * _qcClock.dur;  // コマの中央
+            window.ScoreFrame.seekTo(main, _qcClock, Number(value));
+          } else {
+            try { main.currentTime = sec; } catch(_){}
+          }
+          _qcVideos().forEach(v => {
+            if (v === main) return;
+            try { v.currentTime = isFinite(v.duration) ? Math.min(sec, v.duration - 0.0005) : sec; } catch(_){}
+          });
           _qcUpdateUI();
+        }
+        // 左を差し替えた時は両方を頭に揃える
+        function _qcRewind() {
+          _qcVideos().forEach(v => { v.pause(); try { v.currentTime = 0; } catch(_){} });
+          _qcAttach();
         }
         // 殿御命 2026-09-15 (cmd_249②③): ループ再生 既定ON・normal/compare 共有state
         window._qcLoopEnabled = true;
         function _qcApplyLoop() {
-          _qcVideos().forEach(v => { v.loop = window._qcLoopEnabled; });
+          _qcAllVideos().forEach(v => { v.loop = window._qcLoopEnabled; });
         }
         function _qcSyncLoopUI() {
           const cb = document.getElementById('loop-toggle');
@@ -402,22 +520,13 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
           _qcApplyLoop();
         }
         function _qcAttach() {
-          _qcVideos().forEach(v => {
+          _qcAllVideos().forEach(v => {
+            // 比較中に差し込まれた中央の動画は、隠れたまま鳴らさない
+            if (_qcComparing() && v.closest('#main-player')) { v.autoplay = false; v.pause(); }
             if (v._qcAttached) return;
             v._qcAttached = true;
-            v.addEventListener('timeupdate', _qcUpdateUI);
-            v.addEventListener('loadedmetadata', _qcUpdateUI);
-            v.addEventListener('durationchange', _qcUpdateUI);
-            v.addEventListener('play', () => {
-              const btn = document.getElementById('sync-play-btn');
-              if (btn) btn.textContent = '⏸';
-              ['play-btn-left','play-btn-right'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = '⏸'; });
-            });
-            v.addEventListener('pause', () => {
-              const btn = document.getElementById('sync-play-btn');
-              if (btn) btn.textContent = '▶';
-              ['play-btn-left','play-btn-right'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = '▶'; });
-            });
+            ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked', 'play', 'pause', 'ended']
+              .forEach(type => v.addEventListener(type, _qcUpdateUI));
           });
           _qcApplyLoop();
           _qcUpdateUI();
@@ -434,18 +543,26 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
         </script>
 
         <script>
+        let _qcMainWasPlaying = false;
         function toggleMode() {
           const normal = document.getElementById('normal-mode');
           const compare = document.getElementById('compare-mode');
           const btn = document.getElementById('mode-toggle-btn');
+          const main = document.querySelector('#main-player video');
           if (normal.classList.contains('hidden')) {
+            _qcVideos().forEach(v => v.pause());
             normal.classList.remove('hidden');
             compare.classList.add('hidden');
             btn.textContent = '📊 比較モードに切替';
+            if (main && _qcMainWasPlaying) main.play().catch(()=>{});
           } else {
+            // 読み込み前の自動再生も「再生中」と数える。手で止めた物は戻った時も止めたまま
+            _qcMainWasPlaying = !!(main && (!main.paused || (main.autoplay && main.played.length === 0)));
             normal.classList.add('hidden');
             compare.classList.remove('hidden');
             btn.textContent = '◀ 通常プレビューに戻る';
+            _qcAttach();
+            window._qcLoadCompareAssets();
           }
         }
         function toggleFullscreen(elementId) {
@@ -535,6 +652,14 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
           <h2 class="font-bold text-slate-800 mb-1"><span translate="no">QC</span> アクション <span class="text-xs text-slate-500 font-normal">{% if role in ('director', 'pm', 'admin') %}(<span translate="no">{{ role | capitalize }}</span> 専用){% else %}(代理 — この依頼で指名されています){% endif %}</span></h2>
           {% if _can_judge %}
           {# Reviewing 状態のみ Approve/Retake 判定可 #}
+          {# cmd_494: 押す相手を明示する。比較で何を選んでも変わらない(開いた作業の最新の版) #}
+          <p id="qc-target" class="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl px-3 py-2">
+            {% if task_id %}
+            対象: <span translate="no">{{ task_labels.get(task_id) }}</span> <span translate="no">{{ (asset_list[0].version or '?') if asset_list else '(提出物なし)' }}</span>
+            {% else %}
+            ⚠️ 作業の指定なし — カット内の判定待ちの作業が対象になります
+            {% endif %}
+          </p>
           {# 殿御命 2026-06-05 (C 案): Approve 実 API 化 #}
           <textarea id="approve-comment" placeholder="(任意) Approve コメント — SHOT thread に通知" rows="2"
             class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:border-emerald-300"></textarea>
@@ -621,6 +746,12 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
         <div class="bg-white/40 backdrop-blur-xl border border-white/60 rounded-3xl shadow-xl p-5 flex flex-col gap-3">
           <h2 class="font-bold text-slate-800 mb-1"><span translate="no">QC</span> アクション <span class="text-xs text-slate-500 font-normal">(<span translate="no">Lead</span> 用)</span></h2>
           <p class="text-xs text-slate-500"><strong>📤 QC 上申</strong>: 後輩 review 結果を Director に上申(コメント付)</p>
+          {# cmd_494: 上申する版(?asset_id=、無ければ最新)を明示する #}
+          {% set _sub = namespace(a=asset_list[0] if (asset_list and not selected_asset_id) else None) %}
+          {% for a in asset_list %}{% if selected_asset_id and a.id == selected_asset_id %}{% set _sub.a = a %}{% endif %}{% endfor %}
+          <p id="qc-submit-target" class="text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl px-3 py-2">
+            対象: {% if _sub.a %}<span translate="no">{{ task_labels.get(_sub.a.task_id or task_id, '作業なし') }}</span> <span translate="no">{{ _sub.a.version or '?' }}</span>{% elif selected_asset_id %}<span translate="no">asset #{{ selected_asset_id }}</span>{% else %}(提出物なし){% endif %}
+          </p>
           <button onclick="openQCSubmitModal()" id="submit-to-qc-btn"
             class="w-full bg-purple-600 text-white rounded-2xl px-4 py-3 font-medium hover:bg-purple-700 transition-colors">
             📤 <span translate="no">Director</span> <span translate="no">QC</span> へ上申
@@ -936,7 +1067,7 @@ video::-webkit-media-controls-enclosure { background-image: none !important; bac
       if (v.hasAttribute('muted') && v.getAttribute('preload') === 'metadata') return;
       v.dataset.errShown = '1';
       const dl = document.getElementById('player-download');
-      const href = (dl && dl.getAttribute('href')) || v.currentSrc || v.getAttribute('src') || '#';
+      const href = v.dataset.download || (dl && dl.getAttribute('href')) || v.currentSrc || v.getAttribute('src') || '#';
       const box = document.createElement('div');
       box.setAttribute('data-video-error', '1');
       box.style.cssText = 'display:flex;flex-direction:column;align-items:center;color:#fff;text-align:center;padding:1.5rem;gap:.5rem';
