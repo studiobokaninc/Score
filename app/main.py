@@ -46,6 +46,7 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse, JSONResponse, HTMLResponse
 from fastapi.exceptions import HTTPException as _HTTPExc
 from app.adapters.calendar_client import CalendarUnavailable
+from app.helpers.task_lookup import TaskForbidden, TaskNotFound
 
 _CALENDAR_UNAVAILABLE_PAGE = """<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
@@ -54,6 +55,16 @@ _CALENDAR_UNAVAILABLE_PAGE = """<!doctype html>
 <body style="font-family:system-ui,sans-serif;background:#f1f5f9;color:#1e293b;text-align:center;padding:64px 16px;">
 <p style="font-weight:bold;">{message}</p>
 <p><a href="" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 24px;border-radius:10px;text-decoration:none;font-weight:bold;">やり直す</a></p>
+</body></html>"""
+
+# cmd_498: 作業が無い / 権限が無い時の案内(応えぬ時の案内とは分ける)
+_TASK_ERROR_PAGE = """<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} - Score</title></head>
+<body style="font-family:system-ui,sans-serif;background:#f1f5f9;color:#1e293b;text-align:center;padding:64px 16px;">
+<p style="font-weight:bold;">{message}</p>
+<p><a href="/dashboard" style="display:inline-block;background:#4f46e5;color:#fff;padding:10px 24px;border-radius:10px;text-decoration:none;font-weight:bold;">ダッシュボードへ</a></p>
 </body></html>"""
 
 
@@ -83,6 +94,15 @@ async def _auth_redirect_handler(request: Request, exc: _HTTPExc):
                 status_code=exc.status_code,
                 content=_CALENDAR_UNAVAILABLE_PAGE.format(message=exc.detail),
                 headers=exc.headers,
+            )
+    # cmd_498: 作業の頁を開けぬ理由を頁で示す(API は下の JSON のまま)
+    if isinstance(exc, (TaskNotFound, TaskForbidden)):
+        path = request.url.path or ""
+        accept = (request.headers.get("accept") or "").lower()
+        if not path.startswith("/api/") and "text/html" in accept:
+            return HTMLResponse(
+                status_code=exc.status_code,
+                content=_TASK_ERROR_PAGE.format(title=exc.title, message=exc.detail),
             )
     # default JSON response (API / 401 以外)
     return JSONResponse(

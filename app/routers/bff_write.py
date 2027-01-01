@@ -11,6 +11,7 @@ from typing import Optional
 from app.adapters.calendar_factory import get_calendar_client
 from app.deps import get_actor_id, get_actor_project_role
 from app.helpers.task_status import NEW_TASK_STATUSES, OLD_TO_NEW_STATUS, COMPLETED_STATUSES, status_label
+from app.helpers.task_lookup import read_task
 from app.qc_delegation import is_qc_delegated
 from app.helpers.video_codec import looks_like_video, prepare_video_for_browser
 from app.helpers.self_post_marks import post_dm_as_self as _post_dm_as_self, get_self_read_upto as _get_self_read_upto  # cmd_425
@@ -857,6 +858,13 @@ async def post_asset_upload(
     殿御命 2026-06-03: submission_type (qc/review) + mentions を受領 (Phase 1: log のみ・Phase 2 cmd で通知作成)
     殿御命 2026-06-03: QC/review は 500MB 上限 (実データ納品は別経路)"""
     client = get_calendar_client()
+    # cmd_498: 作業とカットが食い違う提出は断る(古い画面や仮の番号で別のカットへ付くのを防ぐ)。
+    # カット番号 0(カットの無い作業)と、作業の番号の無い提出は今までどおり。
+    # 作業を引けぬ時は確かめられぬゆえ通さぬ(404 / 403 / 503)。
+    if task_id and shot_id:
+        _task = read_task(client, task_id, actor_id)
+        if "shot_id" in _task and (_task.get("shot_id") or 0) != shot_id:
+            raise HTTPException(status_code=409, detail="作業とカットが一致しません。画面を開き直してから、もう一度提出してください。")
     content = await file.read()
     # server side size check (client side JS と二重防壁)
     if len(content) > 500 * 1024 * 1024:

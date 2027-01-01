@@ -744,6 +744,13 @@ class MockCalendarClient(CalendarClient):
             target["phone"] = None
         return target
 
+    def get_task(self, task_id: int, actor_user_id: str | None = None) -> dict:
+        """task 単独取得 mock (無ければ {}・cmd_498)"""
+        for t in _read_state().get("tasks", []):
+            if t.get("task_id") == task_id or t.get("id") == task_id:
+                return t
+        return {}
+
     def get_my_tasks(self, actor_user_id: str | None = None) -> list:
         """自分の担当 task mock"""
         state = _read_state()

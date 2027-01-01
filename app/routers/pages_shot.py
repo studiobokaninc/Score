@@ -10,6 +10,7 @@ from app.adapters.calendar_factory import get_calendar_client
 from app.deps import get_actor_id, get_actor_project_role
 from app.helpers.project_resolver import resolve_project_name, resolve_project_members
 from app.helpers.upstream_tasks import build_upstream_tasks
+from app.helpers.task_lookup import read_task
 from app.helpers.task_status import attach_status_meta, get_status_meta_map, NEW_TASK_STATUSES
 from app.qc_delegation import is_qc_delegated
 
@@ -207,85 +208,39 @@ def get_task_detail(
     except Exception:
         user = None
 
-    # task_id から所属 shot を解決:
-    # 優先: client.get_task(task_id) (Calendar /api/tasks/{id})
-    # fallback 1: get_my_tasks (actor 関連 task のみ)
-    found_task = None
-    found_shot_id = None
-    found_shotID = None
-    found_seqID = None
-    found_name = None
-    # 優先: 直接 /api/tasks/{id} で取得
-    if hasattr(client, "get_task"):
-        try:
-            raw = client.get_task(task_id, actor_user_id=actor_id) or {}
-            if raw and (raw.get("id") == task_id or raw.get("task_id") == task_id):
-                found_task = type("_T", (), {
-                    "task_id": raw.get("id") or task_id,
-                    "shot_id": raw.get("shot_id") or 0,
-                    "type": raw.get("type", "Unknown"),
-                    "status": raw.get("status", "mk"),
-                    "assignee_id": raw.get("assigned_to") or raw.get("assignee_id") or 0,
-                    # 殿御命 2026-06-01: 詳細 field (cost/priority/期日/dependsOn 等)
-                    "cost": raw.get("cost"),
-                    "priority": raw.get("priority"),
-                    "due_date": raw.get("due_date"),
-                    "start_date": raw.get("start_date"),
-                    "progress": raw.get("progress"),
-                    "depends_on": raw.get("dependsOn") or [],
-                    "description": raw.get("description"),
-                    "deliverables": raw.get("deliverables"),
-                    "project_id": raw.get("project_id"),
-                    "shotID": raw.get("shotID"),
-                    "seqID": raw.get("seqID"),
-                    "name": raw.get("name"),
-                    "thread_id": raw.get("thread_id"),
-                    # cmd_075: Calendar が inline 同梱する動的色/ラベル
-                    "status_color": raw.get("status_color"),
-                    "status_label": raw.get("status_label"),
-                    "status_category": raw.get("status_category"),
-                })()
-                found_shot_id = raw.get("shot_id") or 0
-                found_shotID = raw.get("shotID")
-                found_seqID = raw.get("seqID")
-                found_name = raw.get("name")
-        except Exception:
-            pass
-    # fallback 1: get_my_tasks
-    if not found_task and hasattr(client, "get_my_tasks"):
-        try:
-            for raw in (client.get_my_tasks(actor_user_id=actor_id) or []):
-                if isinstance(raw, dict) and (raw.get("id") == task_id or raw.get("task_id") == task_id):
-                    found_task = type("_T", (), {
-                        "task_id": raw.get("id") or raw.get("task_id"),
-                        "shot_id": raw.get("shot_id") or 0,
-                        "type": raw.get("type", "Unknown"),
-                        "status": raw.get("status", "mk"),
-                        "assignee_id": raw.get("assigned_to") or raw.get("assignee_id") or 0,
-                        "thread_id": raw.get("thread_id"),
-                        "status_color": raw.get("status_color"),
-                        "status_label": raw.get("status_label"),
-                        "status_category": raw.get("status_category"),
-                    })()
-                    found_shot_id = raw.get("shot_id") or 0
-                    found_shotID = raw.get("shotID")
-                    found_seqID = raw.get("seqID")
-                    found_name = raw.get("name")
-                    break
-        except Exception:
-            pass
-
-    if not found_task:
-        # fallback: stub task (task_id を class 内で安全に default 指定)
-        _stub = type("_Stub", (), {
-            "task_id": task_id,
-            "shot_id": 1,
-            "type": "Unknown",
-            "status": "mk",
-            "assignee_id": 0,
-        })()
-        found_task = _stub
-        found_shot_id = 1
+    # task_id から所属 shot を解決 (/api/tasks/{id} → 自分の担当一覧)。
+    # cmd_498: どちらでも引けぬ時は仮のカット番号で画面を出さぬ(別のカットへ提出が付くため)。
+    # read_task が 404 / 403 / 503 を投げ、main.py が案内の頁にする。
+    raw = read_task(client, task_id, actor_id)
+    found_task = type("_T", (), {
+        "task_id": raw.get("id") or task_id,
+        "shot_id": raw.get("shot_id") or 0,
+        "type": raw.get("type", "Unknown"),
+        "status": raw.get("status", "mk"),
+        "assignee_id": raw.get("assigned_to") or raw.get("assignee_id") or 0,
+        # 殿御命 2026-06-01: 詳細 field (cost/priority/期日/dependsOn 等)
+        "cost": raw.get("cost"),
+        "priority": raw.get("priority"),
+        "due_date": raw.get("due_date"),
+        "start_date": raw.get("start_date"),
+        "progress": raw.get("progress"),
+        "depends_on": raw.get("dependsOn") or [],
+        "description": raw.get("description"),
+        "deliverables": raw.get("deliverables"),
+        "project_id": raw.get("project_id"),
+        "shotID": raw.get("shotID"),
+        "seqID": raw.get("seqID"),
+        "name": raw.get("name"),
+        "thread_id": raw.get("thread_id"),
+        # cmd_075: Calendar が inline 同梱する動的色/ラベル
+        "status_color": raw.get("status_color"),
+        "status_label": raw.get("status_label"),
+        "status_category": raw.get("status_category"),
+    })()
+    found_shot_id = raw.get("shot_id") or 0
+    found_shotID = raw.get("shotID")
+    found_seqID = raw.get("seqID")
+    found_name = raw.get("name")
 
     # get_shot は found_shot_id が 0/None なら失敗するため try/except
     shot = None

@@ -16,6 +16,11 @@ class FakeCalendar:
         self.calls = Counter()
         self.mode = "ok"          # "ok" / "error500"
         self.delay = {}           # path -> 秒(応答を遅らせる)
+        self.status = {}          # path -> その口だけ返す失敗の番号(cmd_498)
+        self.tasks = {}           # task_id -> /api/tasks/{id} の返り(cmd_498)
+        self.my_tasks = []        # /api/me/tasks の返り(cmd_498)
+        self.uploads = []         # POST /api/assets の本文(cmd_498)
+        self.replies = {}         # path -> 足す返り(cmd_498)
         self.valid_tokens = set()
         self.reject_all = False   # True: どの控えも 401
         self.issued = 0
@@ -40,8 +45,7 @@ class FakeCalendar:
             def _handle(self):
                 path = self.path.split("?")[0]
                 length = int(self.headers.get("Content-Length") or 0)
-                if length:
-                    self.rfile.read(length)
+                body = self.rfile.read(length) if length else b""
                 with fake.lock:
                     fake.calls[(self.command, path)] += 1
                 time.sleep(fake.delay.get(path, 0))
@@ -56,8 +60,20 @@ class FakeCalendar:
                 token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
                 if fake.reject_all or token not in fake.valid_tokens:
                     return self._send(401, {"detail": "unauthorized"})
+                if path in fake.status:
+                    return self._send(fake.status[path], {"detail": "x"})
+                if self.command == "POST" and path == "/api/assets":
+                    fake.uploads.append(body)
                 if self.command != "GET":
                     return self._send(200, {"id": 1})
+                if path.startswith("/api/tasks/") and path.count("/") == 3:
+                    tid = path.rsplit("/", 1)[1]
+                    if tid.isdigit() and int(tid) in fake.tasks:
+                        return self._send(200, fake.tasks[int(tid)])
+                if path in fake.replies:
+                    return self._send(200, fake.replies[path])
+                if path == "/api/me/tasks":
+                    return self._send(200, fake.my_tasks)
                 if path == "/api/users":
                     return self._send(200, USERS)
                 if path == "/api/me":

@@ -1151,7 +1151,11 @@
       if (_memoRaw) fd.append('memo', _memoRaw);
       try {
         const resp = await fetch('/api/bff/assets', { method: 'POST', credentials: 'include', body: fd });
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        if (!resp.ok) {
+          // cmd_498: 断られた理由(カットの食い違い・Calendar の不応答など)をそのまま示す
+          const _err = await resp.json().catch(() => ({}));
+          throw new Error(typeof _err.detail === 'string' ? _err.detail : 'HTTP ' + resp.status);
+        }
         const data = await resp.json();
         statusEl.innerHTML = '✅ アップロード完了 (id=' + (data.id || '?') + ') — 画面更新中...';
         // cmd_323: 動画を自動変換した/できなかった旨を知らせる(読める間だけ reload を遅らせる)
