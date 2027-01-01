@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, Path, UploadFile, File, Form, HTTPExcept
 from fastapi.responses import JSONResponse
 from typing import Optional
 
+import httpx as _httpx
+
 from app.adapters.calendar_factory import get_calendar_client
 from app.deps import get_actor_id, get_actor_project_role
 from app.helpers.task_status import NEW_TASK_STATUSES, OLD_TO_NEW_STATUS, COMPLETED_STATUSES, status_label
@@ -865,128 +867,9 @@ async def post_asset_upload(
         _task = read_task(client, task_id, actor_id)
         if "shot_id" in _task and (_task.get("shot_id") or 0) != shot_id:
             raise HTTPException(status_code=409, detail="作業とカットが一致しません。画面を開き直してから、もう一度提出してください。")
-    content = await file.read()
-    # server side size check (client side JS と二重防壁)
-    if len(content) > 500 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail=f"File too large: {len(content)//1024//1024}MB > 500MB (QC/review max・実データ納品は別経路)")
-    _filename = file.filename or "upload.bin"
-    _content_type = file.content_type or "application/octet-stream"
-    # 殿御命 2026-07-06 (cmd_068②③): 変換前の原本を保持 (DL は常に原本を返す・プレビューのみ変換後)
-    _original_content = content
-    _original_filename = _filename
-    _display_original_name = (original_name or "").strip()  # cmd_372: 控える元の名 (未指定の旧クライアントは控えず、保存名からの切り出しに任せる)
-    _needs_original_preserve = False
-    # cmd_323: 動画は拡張子ではなく中身(映像コーデック)で判じ、画面で映らぬ形は H.264 へ変換する。
-    # (.mov は従来どおり必ず .mp4 へ・H.264 の物は詰め替えのみ。原本は save_original で保持)
-    _video_notice = None
-    if looks_like_video(_filename, _content_type):
-        from starlette.concurrency import run_in_threadpool as _rtp
-        _vr = await _rtp(prepare_video_for_browser, content, _filename, _content_type)
-        if _vr["converted"]:
-            _needs_original_preserve = True
-            content, _filename, _content_type = _vr["content"], _vr["filename"], _vr["content_type"]
-            _video_notice = _vr["notice"]
-        elif _vr["error"]:
-            if _filename.lower().endswith('.mov') or _content_type == 'video/quicktime':
-                if "ffmpeg 未インストール" in _vr["error"]:
-                    raise HTTPException(status_code=503, detail="ffmpeg 未インストール — imageio-ffmpeg が requirements.txt に追加済のため docker.exe restart で自動解決します")
-                raise HTTPException(status_code=422, detail=f".mov→.mp4 変換失敗: {_vr['error']}")
-            # .mov 以外は拒否せず原本のまま上げ、画面で映らぬ旨を知らせる
-            _video_notice = "この動画は画面で再生できない形式の可能性があります(自動変換に失敗)。H.264 で書き出し直すか、ダウンロードしてご覧ください。"
-    # .exr → プレビューPNG 単純変換 (cmd_068・殿御命: トーンマップ不要・単純変換のみ)
-    if _filename.lower().endswith('.exr') or _content_type in ('image/x-exr', 'image/aces'):
-        import tempfile as _tf
-        _needs_original_preserve = True
-        _tmp_in = _tf.NamedTemporaryFile(suffix='.exr', delete=False)
-        try:
-            _tmp_in.write(content)
-            _tmp_in.close()
-            import numpy as _np
-            import OpenEXR as _OpenEXR
-            from PIL import Image as _Image
-            import io as _io
-            try:
-                _exrf = _OpenEXR.File(_tmp_in.name)
-            except Exception as _e:
-                raise HTTPException(status_code=422, detail=f".exr 読込失敗 (破損または非対応形式): {str(_e)[:300]}")
-            _part = _exrf.parts[0]
-            _chs = _part.channels
-            if 'RGBA' in _chs:
-                _rgb = _chs['RGBA'].pixels[..., :3]
-            elif 'RGB' in _chs:
-                _rgb = _chs['RGB'].pixels[..., :3]
-            elif all(c in _chs for c in ('R', 'G', 'B')):
-                _rgb = _np.stack([_chs['R'].pixels, _chs['G'].pixels, _chs['B'].pixels], axis=-1)
-            else:
-                raise HTTPException(status_code=422, detail=f".exr: RGB相当のチャンネルが見つからず (channels={list(_chs.keys())})")
-            # 単純変換のみ (殿御命: トーンカーブ調整・露出/トーンマップ不要)。
-            # HDR float 値を [0,1] へ clamp → 簡易 sRGB ガンマのみ (真っ黒/白飛びの最低限回避)。
-            _rgb = _np.clip(_rgb.astype(_np.float32), 0.0, 1.0)
-            _rgb = _np.power(_rgb, 1.0 / 2.2)
-            _img8 = (_rgb * 255.0 + 0.5).astype(_np.uint8)
-            _buf = _io.BytesIO()
-            _Image.fromarray(_img8, 'RGB').save(_buf, format='PNG')
-            content = _buf.getvalue()
-            _filename = (_filename[:-4] if _filename.lower().endswith('.exr') else _filename) + '_preview.png'
-            _content_type = 'image/png'
-        except HTTPException:
-            raise
-        except Exception as _e:
-            raise HTTPException(status_code=422, detail=f".exr→PNG変換失敗: {str(_e)[:300]}")
-        finally:
-            if _os.path.exists(_tmp_in.name):
-                _os.unlink(_tmp_in.name)
-    try:
-        result = client.post_asset(
-            file_data=content,
-            filename=_filename,
-            content_type=_content_type,
-            actor_user_id=actor_id,
-            task_id=task_id,
-            shot_id=shot_id,
-            version=version,
-        )
-    except Exception as _e:
-        _cal_body = getattr(getattr(_e, "response", None), "text", str(_e))[:300]
-        raise HTTPException(status_code=502, detail=f"Calendar /api/assets エラー: {_cal_body}")
-    # cmd_372: 上げた時の元のファイル名を asset_id に控える (QC 画面の動画名・DL 名に使う)
-    try:
-        _aid_for_name = (result.get("id") or result.get("asset_id")) if isinstance(result, dict) else None
-        if _aid_for_name is not None and _display_original_name:
-            from app.helpers.asset_names import save_original_name as _save_orig_name
-            _save_orig_name(int(_aid_for_name), _display_original_name)
-    except Exception as _e:
-        import sys as _s_name
-        print(f"[asset_original_name] save skip: {_e}", file=_s_name.stderr)
-    # 殿御命 2026-07-06 (cmd_068②③): 変換を経た asset は原本を Score ローカルに保存
-    # (Calendar には変換後ファイルのみ送信されるため、DL 用の原本はここでしか保持できない)
-    if _needs_original_preserve:
-        try:
-            _asset_id_for_orig = result.get("id") or result.get("asset_id") if isinstance(result, dict) else None
-            if _asset_id_for_orig is not None:
-                from app.helpers.asset_originals import save_original as _save_original
-                _save_original(int(_asset_id_for_orig), _original_filename, _original_content)
-        except Exception as _e:
-            import sys as _s_orig
-            print(f"[asset_original] save skip: {_e}", file=_s_orig.stderr)
-    # 殿御命 2026-06-04 (cmd_476): review/QC 提出時 SHOT 関係者全員 thread に依頼 自動投稿
-    # 御方針: QC=Director 自動 + PM 必須 / Review=mention 主体 + PM 必須
-    #         SHOT thread = PM + Director + Lighting Lead + その SHOT の task assignee 全員
-    #         (殿御指摘 2026-06-04: 個別 DM ではなく SHOT 関係者 全員に届くべき)
-    # 暫定 hardcode: Calendar 側に project.director_id / pm_id 解決 EP 不在 (Phase 2 nibu 殿差替)
-    # 殿御命 2026-07-07 (cmd_070③): 通常アップロード(submission_type 無指定)時も同じ SHOT thread へ
-    #   通知メッセージ(QC ビューアリンク付き)を投稿する。qc/review 提出時専用の副作用
-    #   (task status patch・QC delegation 記録・Director 必須チェック)はここから分離する。
+    # cmd_500: 提出を断る判定は Calendar へ送る前に済ませる(送った後に断ると、
+    # 「エラー」と出たのに登録されていて、出し直すと二重になる)。ここから送信までは読むだけ。
     is_qc_review = submission_type in ("qc", "review")
-    if is_qc_review:
-        # cmd_075 (2026-07-08): task status を 'qc' に patch (wip 等 → qc)
-        # これにより qc_viewer の判定 block (_can_judge = status in JUDGE_TARGET_STATUSES) が活性化する
-        # (通常アップロード時にこの副作用が起きるのは意図しない挙動のため qc/review 提出時限定)
-        if task_id and hasattr(client, "patch_task"):
-            try:
-                client.patch_task(int(task_id), {"status": "qc"}, actor_user_id=actor_id)
-            except Exception:
-                pass
     # project / seq / shot / task 階層解決 (殿御命 2026-06-04/05: get_shot_detail 空時 get_shot DTO + get_tasks fallback)
     # (通知本文タイトル階層 + qc_link 構築に使うため submission_type 問わず実行)
     proj_name = ""
@@ -1108,33 +991,6 @@ async def post_asset_upload(
     mention_uids = _resolve_uids(mentions)
     memo = (memo or "").strip()
 
-    if is_qc_review:
-        # 殿御命 2026-06-09 (案A): mention された user に『この依頼 1 件限定』で Approve/Retake を委任 (DB 記録)。
-        # グローバル昇格ではなく依頼単位。後で QC viewer 表示時・approve/retake 時に参照する。
-        # (通常アップロードには承認/差戻し依頼の概念が無いため qc/review 提出時限定)
-        try:
-            if mention_uids:
-                _asset_id_d = (result.get("id") or result.get("asset_id")) if isinstance(result, dict) else None
-                from app.database import SessionLocal as _SL
-                from app.models import QcDelegation as _QD
-                _uids_csv = "," + ",".join(str(u) for u in sorted(mention_uids)) + ","
-                _db = _SL()
-                try:
-                    _db.add(_QD(
-                        task_id=str(task_id) if task_id is not None else None,
-                        shot_id=str(shot_id) if shot_id is not None else None,
-                        asset_id=str(_asset_id_d) if _asset_id_d is not None else None,
-                        submission_type=submission_type if submission_type in ("qc", "review") else "qc",
-                        mentioned_uids=_uids_csv,
-                        requested_by=str(actor_id),
-                        status="open",
-                    ))
-                    _db.commit()
-                finally:
-                    _db.close()
-        except Exception as _de:
-            import sys as _s; print(f"[qc_delegation] skip: {_de}", file=_s.stderr)
-
     # 殿御命 2026-06-05 (C 案): Director 不在 project は mention 必須
     # PM は project 未設定でも fallback で必ず含む (殿御方針「両方とも PM 必須」)
     FALLBACK_PM_CUID = 52
@@ -1161,8 +1017,165 @@ async def post_asset_upload(
     if is_qc_review and director_uid is None and not mention_uids:
         raise HTTPException(
             status_code=400,
-            detail="Director 未設定 project: 送信先を mention で指定してください (代替担当を選択して御願い致す)"
+            detail="Director 未設定の project のため、まだ登録していません。mention で送信先を 1 人以上選んでから、もう一度提出してください(選ぶ欄が無い時は、画面を開き直してください)。"
         )
+
+    content = await file.read()
+    # server side size check (client side JS と二重防壁)
+    if len(content) > 500 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"File too large: {len(content)//1024//1024}MB > 500MB (QC/review max・実データ納品は別経路)")
+    _filename = file.filename or "upload.bin"
+    _content_type = file.content_type or "application/octet-stream"
+    # 殿御命 2026-07-06 (cmd_068②③): 変換前の原本を保持 (DL は常に原本を返す・プレビューのみ変換後)
+    _original_content = content
+    _original_filename = _filename
+    _display_original_name = (original_name or "").strip()  # cmd_372: 控える元の名 (未指定の旧クライアントは控えず、保存名からの切り出しに任せる)
+    _needs_original_preserve = False
+    # cmd_323: 動画は拡張子ではなく中身(映像コーデック)で判じ、画面で映らぬ形は H.264 へ変換する。
+    # (.mov は従来どおり必ず .mp4 へ・H.264 の物は詰め替えのみ。原本は save_original で保持)
+    _video_notice = None
+    if looks_like_video(_filename, _content_type):
+        from starlette.concurrency import run_in_threadpool as _rtp
+        _vr = await _rtp(prepare_video_for_browser, content, _filename, _content_type)
+        if _vr["converted"]:
+            _needs_original_preserve = True
+            content, _filename, _content_type = _vr["content"], _vr["filename"], _vr["content_type"]
+            _video_notice = _vr["notice"]
+        elif _vr["error"]:
+            if _filename.lower().endswith('.mov') or _content_type == 'video/quicktime':
+                if "ffmpeg 未インストール" in _vr["error"]:
+                    raise HTTPException(status_code=503, detail="ffmpeg 未インストール — imageio-ffmpeg が requirements.txt に追加済のため docker.exe restart で自動解決します")
+                raise HTTPException(status_code=422, detail=f".mov→.mp4 変換失敗: {_vr['error']}")
+            # .mov 以外は拒否せず原本のまま上げ、画面で映らぬ旨を知らせる
+            _video_notice = "この動画は画面で再生できない形式の可能性があります(自動変換に失敗)。H.264 で書き出し直すか、ダウンロードしてご覧ください。"
+    # .exr → プレビューPNG 単純変換 (cmd_068・殿御命: トーンマップ不要・単純変換のみ)
+    if _filename.lower().endswith('.exr') or _content_type in ('image/x-exr', 'image/aces'):
+        import tempfile as _tf
+        _needs_original_preserve = True
+        _tmp_in = _tf.NamedTemporaryFile(suffix='.exr', delete=False)
+        try:
+            _tmp_in.write(content)
+            _tmp_in.close()
+            import numpy as _np
+            import OpenEXR as _OpenEXR
+            from PIL import Image as _Image
+            import io as _io
+            try:
+                _exrf = _OpenEXR.File(_tmp_in.name)
+            except Exception as _e:
+                raise HTTPException(status_code=422, detail=f".exr 読込失敗 (破損または非対応形式): {str(_e)[:300]}")
+            _part = _exrf.parts[0]
+            _chs = _part.channels
+            if 'RGBA' in _chs:
+                _rgb = _chs['RGBA'].pixels[..., :3]
+            elif 'RGB' in _chs:
+                _rgb = _chs['RGB'].pixels[..., :3]
+            elif all(c in _chs for c in ('R', 'G', 'B')):
+                _rgb = _np.stack([_chs['R'].pixels, _chs['G'].pixels, _chs['B'].pixels], axis=-1)
+            else:
+                raise HTTPException(status_code=422, detail=f".exr: RGB相当のチャンネルが見つからず (channels={list(_chs.keys())})")
+            # 単純変換のみ (殿御命: トーンカーブ調整・露出/トーンマップ不要)。
+            # HDR float 値を [0,1] へ clamp → 簡易 sRGB ガンマのみ (真っ黒/白飛びの最低限回避)。
+            _rgb = _np.clip(_rgb.astype(_np.float32), 0.0, 1.0)
+            _rgb = _np.power(_rgb, 1.0 / 2.2)
+            _img8 = (_rgb * 255.0 + 0.5).astype(_np.uint8)
+            _buf = _io.BytesIO()
+            _Image.fromarray(_img8, 'RGB').save(_buf, format='PNG')
+            content = _buf.getvalue()
+            _filename = (_filename[:-4] if _filename.lower().endswith('.exr') else _filename) + '_preview.png'
+            _content_type = 'image/png'
+        except HTTPException:
+            raise
+        except Exception as _e:
+            raise HTTPException(status_code=422, detail=f".exr→PNG変換失敗: {str(_e)[:300]}")
+        finally:
+            if _os.path.exists(_tmp_in.name):
+                _os.unlink(_tmp_in.name)
+    try:
+        result = client.post_asset(
+            file_data=content,
+            filename=_filename,
+            content_type=_content_type,
+            actor_user_id=actor_id,
+            task_id=task_id,
+            shot_id=shot_id,
+            version=version,
+        )
+    except HTTPException:
+        raise
+    except Exception as _e:
+        _cal_resp = getattr(_e, "response", None)
+        _cal_body = getattr(_cal_resp, "text", str(_e))[:300]
+        # cmd_500: 繋がらなかった・4xx で断られた物は未登録。それ以外(5xx・応答待ちの時間切れ・
+        # 途中で切れた・読めぬ返り)は、登録できたかどうかこちらからは分からぬ。
+        _not_sent = isinstance(_e, (_httpx.ConnectError, _httpx.ConnectTimeout, _httpx.PoolTimeout)) or (
+            _cal_resp is not None and 400 <= _cal_resp.status_code < 500)
+        _note = ("まだ登録していません。" if _not_sent else
+                 "登録できたか分かりません。出し直す前に画面を開き直し、提出済みの一覧を確かめてください。")
+        raise HTTPException(status_code=502, detail=f"{_note}(Calendar /api/assets エラー: {_cal_body})")
+    # cmd_372: 上げた時の元のファイル名を asset_id に控える (QC 画面の動画名・DL 名に使う)
+    try:
+        _aid_for_name = (result.get("id") or result.get("asset_id")) if isinstance(result, dict) else None
+        if _aid_for_name is not None and _display_original_name:
+            from app.helpers.asset_names import save_original_name as _save_orig_name
+            _save_orig_name(int(_aid_for_name), _display_original_name)
+    except Exception as _e:
+        import sys as _s_name
+        print(f"[asset_original_name] save skip: {_e}", file=_s_name.stderr)
+    # 殿御命 2026-07-06 (cmd_068②③): 変換を経た asset は原本を Score ローカルに保存
+    # (Calendar には変換後ファイルのみ送信されるため、DL 用の原本はここでしか保持できない)
+    if _needs_original_preserve:
+        try:
+            _asset_id_for_orig = result.get("id") or result.get("asset_id") if isinstance(result, dict) else None
+            if _asset_id_for_orig is not None:
+                from app.helpers.asset_originals import save_original as _save_original
+                _save_original(int(_asset_id_for_orig), _original_filename, _original_content)
+        except Exception as _e:
+            import sys as _s_orig
+            print(f"[asset_original] save skip: {_e}", file=_s_orig.stderr)
+    # 殿御命 2026-06-04 (cmd_476): review/QC 提出時 SHOT 関係者全員 thread に依頼 自動投稿
+    # 御方針: QC=Director 自動 + PM 必須 / Review=mention 主体 + PM 必須
+    #         SHOT thread = PM + Director + Lighting Lead + その SHOT の task assignee 全員
+    #         (殿御指摘 2026-06-04: 個別 DM ではなく SHOT 関係者 全員に届くべき)
+    # 暫定 hardcode: Calendar 側に project.director_id / pm_id 解決 EP 不在 (Phase 2 nibu 殿差替)
+    # 殿御命 2026-07-07 (cmd_070③): 通常アップロード(submission_type 無指定)時も同じ SHOT thread へ
+    #   通知メッセージ(QC ビューアリンク付き)を投稿する。qc/review 提出時専用の副作用
+    #   (task status patch・QC delegation 記録・Director 必須チェック)はここから分離する。
+    if is_qc_review:
+        # cmd_075 (2026-07-08): task status を 'qc' に patch (wip 等 → qc)
+        # これにより qc_viewer の判定 block (_can_judge = status in JUDGE_TARGET_STATUSES) が活性化する
+        # (通常アップロード時にこの副作用が起きるのは意図しない挙動のため qc/review 提出時限定)
+        if task_id and hasattr(client, "patch_task"):
+            try:
+                client.patch_task(int(task_id), {"status": "qc"}, actor_user_id=actor_id)
+            except Exception:
+                pass
+    if is_qc_review:
+        # 殿御命 2026-06-09 (案A): mention された user に『この依頼 1 件限定』で Approve/Retake を委任 (DB 記録)。
+        # グローバル昇格ではなく依頼単位。後で QC viewer 表示時・approve/retake 時に参照する。
+        # (通常アップロードには承認/差戻し依頼の概念が無いため qc/review 提出時限定)
+        try:
+            if mention_uids:
+                _asset_id_d = (result.get("id") or result.get("asset_id")) if isinstance(result, dict) else None
+                from app.database import SessionLocal as _SL
+                from app.models import QcDelegation as _QD
+                _uids_csv = "," + ",".join(str(u) for u in sorted(mention_uids)) + ","
+                _db = _SL()
+                try:
+                    _db.add(_QD(
+                        task_id=str(task_id) if task_id is not None else None,
+                        shot_id=str(shot_id) if shot_id is not None else None,
+                        asset_id=str(_asset_id_d) if _asset_id_d is not None else None,
+                        submission_type=submission_type if submission_type in ("qc", "review") else "qc",
+                        mentioned_uids=_uids_csv,
+                        requested_by=str(actor_id),
+                        status="open",
+                    ))
+                    _db.commit()
+                finally:
+                    _db.close()
+        except Exception as _de:
+            import sys as _s; print(f"[qc_delegation] skip: {_de}", file=_s.stderr)
 
     # SHOT thread participants 構築
     shot_member_uids: set[int] = set()

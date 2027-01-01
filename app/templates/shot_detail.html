@@ -1149,14 +1149,17 @@
       // cmd_234 (2026-09-10): メモ欄の生の文章 (改行・日本語含む) を提出メッセージへ渡す。
       // (cmd_249⑤で filename 側は「アップロード名+バージョン」方式へ変更・メモはファイル名に使わぬ)
       if (_memoRaw) fd.append('memo', _memoRaw);
+      // cmd_500: 返事が無い/理由の無い 5xx は、登録の成否がこちらから分からぬ。
+      const UNKNOWN_MSG = '登録できたか分かりません。出し直す前に画面を開き直し、提出済みの一覧を確かめてください。';
       try {
-        const resp = await fetch('/api/bff/assets', { method: 'POST', credentials: 'include', body: fd });
+        const resp = await fetch('/api/bff/assets', { method: 'POST', credentials: 'include', body: fd })
+          .catch(() => { throw new Error(UNKNOWN_MSG); });
         if (!resp.ok) {
           // cmd_498: 断られた理由(カットの食い違い・Calendar の不応答など)をそのまま示す
           const _err = await resp.json().catch(() => ({}));
-          throw new Error(typeof _err.detail === 'string' ? _err.detail : 'HTTP ' + resp.status);
+          throw new Error(typeof _err.detail === 'string' ? _err.detail : (resp.status >= 500 ? UNKNOWN_MSG + '(HTTP ' + resp.status + ')' : 'HTTP ' + resp.status));
         }
-        const data = await resp.json();
+        const data = await resp.json().catch(() => { throw new Error('登録は済んでいます。出し直さず、画面を開き直してください。'); });
         statusEl.innerHTML = '✅ アップロード完了 (id=' + (data.id || '?') + ') — 画面更新中...';
         // cmd_323: 動画を自動変換した/できなかった旨を知らせる(読める間だけ reload を遅らせる)
         if (data.video_notice) {
